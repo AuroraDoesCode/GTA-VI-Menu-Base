@@ -1,0 +1,21 @@
+LIBRARY dxgi
+EXPORTS
+    CreateDXGIFactory=aurora_CreateDXGIFactory
+    CreateDXGIFactory1=aurora_CreateDXGIFactory1
+    CreateDXGIFactory2=aurora_CreateDXGIFactory2
+    ApplyCompatResolutionQuirking=forward_ApplyCompatResolutionQuirking
+    CompatString=forward_CompatString
+    CompatValue=forward_CompatValue
+    DXGID3D10CreateDevice=forward_DXGID3D10CreateDevice
+    DXGID3D10CreateLayeredDevice=forward_DXGID3D10CreateLayeredDevice
+    DXGID3D10GetLayeredDeviceSize=forward_DXGID3D10GetLayeredDeviceSize
+    DXGID3D10RegisterLayers=forward_DXGID3D10RegisterLayers
+    DXGIDeclareAdapterRemovalSupport=forward_DXGIDeclareAdapterRemovalSupport
+    DXGIDumpJournal=forward_DXGIDumpJournal
+    DXGIGetDebugInterface1=forward_DXGIGetDebugInterface1
+    DXGIReportAdapterConfiguration=forward_DXGIReportAdapterConfiguration
+    PIXBeginCapture=forward_PIXBeginCapture
+    PIXEndCapture=forward_PIXEndCapture
+    PIXGetCaptureState=forward_PIXGetCaptureState
+    SetAppCompatStringPointer=forward_SetAppCompatStringPointer
+    UpdateHMDEmulationStatus=forward_UpdateHMDEmulationStatus

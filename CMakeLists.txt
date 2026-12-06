@@ -1,0 +1,75 @@
+cmake_minimum_required(VERSION 3.24)
+project(AuroraVI VERSION 0.2.5 LANGUAGES C CXX)
+# The game may load an older app-local MSVCP140.dll. Keep all Aurora
+# targets (including the static Lua and ImGui libraries) on the static CRT.
+if(MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+include(FetchContent)
+include(CTest)
+option(AURORA_BUILD_GAME_PROXY "Build the optional x64 Windows DXGI host" ${WIN32})
+option(AURORA_BUILD_PREVIEW "Build the Windows DX12 preview" ${WIN32})
+FetchContent_Declare(lua54 URL https://www.lua.org/ftp/lua-5.4.8.tar.gz
+  URL_HASH SHA256=4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(lua54)
+file(GLOB LUA_SOURCES CONFIGURE_DEPENDS "${lua54_SOURCE_DIR}/src/*.c")
+list(FILTER LUA_SOURCES EXCLUDE REGEX "/(lua|luac|onelua)\\.c$")
+add_library(lua54_static STATIC ${LUA_SOURCES})
+target_include_directories(lua54_static PUBLIC "${lua54_SOURCE_DIR}/src")
+if(UNIX)
+  target_link_libraries(lua54_static PUBLIC m)
+endif()
+add_library(aurora_runtime STATIC src/scripts.cpp)
+target_include_directories(aurora_runtime PUBLIC src)
+target_link_libraries(aurora_runtime PUBLIC lua54_static)
+if(BUILD_TESTING)
+  add_executable(aurora_runtime_tests tests/runtime_tests.cpp)
+  target_link_libraries(aurora_runtime_tests PRIVATE aurora_runtime)
+  add_test(NAME aurora_runtime COMMAND aurora_runtime_tests)
+endif()
+if(AURORA_BUILD_PREVIEW OR AURORA_BUILD_GAME_PROXY)
+  if(NOT WIN32)
+    message(FATAL_ERROR "The preview uses Windows DirectX 12. Disable AURORA_BUILD_PREVIEW for portable runtime tests.")
+  endif()
+  FetchContent_Declare(dear_imgui URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.tar.gz DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(dear_imgui)
+  add_library(aurora_imgui STATIC
+    ${dear_imgui_SOURCE_DIR}/imgui.cpp ${dear_imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${dear_imgui_SOURCE_DIR}/imgui_widgets.cpp ${dear_imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${dear_imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    ${dear_imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp)
+  target_include_directories(aurora_imgui PUBLIC ${dear_imgui_SOURCE_DIR} ${dear_imgui_SOURCE_DIR}/backends)
+  target_link_libraries(aurora_imgui PUBLIC d3d12 dxgi d3dcompiler dwmapi)
+  if(AURORA_BUILD_PREVIEW)
+  add_executable(AuroraVI WIN32 src/main.cpp src/dx12.cpp src/dashboard.cpp)
+  target_compile_definitions(AuroraVI PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(AuroraVI PRIVATE aurora_imgui aurora_runtime windowscodecs ole32 user32 gdi32)
+  if(MSVC)
+    target_compile_options(AuroraVI PRIVATE /W4 /utf-8 /permissive-)
+    target_compile_options(aurora_runtime PRIVATE /W4 /utf-8 /permissive-)
+  endif()
+  add_custom_command(TARGET AuroraVI POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:AuroraVI>/assets"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:AuroraVI>/scripts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/scripts/example.lua" "$<TARGET_FILE_DIR:AuroraVI>/scripts/example.lua")
+  endif()
+  if(AURORA_BUILD_GAME_PROXY)
+    if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+      message(FATAL_ERROR "The DXGI host requires x64 MSVC and MASM.")
+    endif()
+    enable_language(ASM_MASM)
+    add_library(aurora_game SHARED src/game_proxy.cpp src/dxgi_forward.asm src/dxgi.def src/dx12.cpp src/dashboard.cpp)
+    set_target_properties(aurora_game PROPERTIES OUTPUT_NAME dxgi RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game")
+    target_compile_definitions(aurora_game PRIVATE AURORA_GAME_PROXY UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(aurora_game PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/utf-8> $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
+    target_link_libraries(aurora_game PRIVATE aurora_imgui aurora_runtime windowscodecs ole32 user32 gdi32)
+    add_custom_command(TARGET aurora_game POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:aurora_game>/AuroraVI/assets"
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:aurora_game>/AuroraVI/scripts"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/scripts/example.lua" "$<TARGET_FILE_DIR:aurora_game>/AuroraVI/scripts/example.lua")
+  endif()
+endif()
