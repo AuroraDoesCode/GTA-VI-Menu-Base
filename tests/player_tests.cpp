@@ -1,0 +1,24 @@
+#include "natives/player_actions.hpp"
+#include <cstdlib>
+#include <iostream>
+using namespace aurora;using namespace aurora::native;
+void check(bool b){if(!b)std::abort();}
+struct Mock{int calls=0;int cap=5;int cap_writes=0;bool fail_write=false;bool ignore_write=false;};
+Error fake(void* p,Hash h,Context& c) noexcept {
+    auto& m=*static_cast<Mock*>(p);
+    if(h==wanted_anchors[0].hash){check(c.tail==4&&c.slots==0);std::memcpy(c.result,&m.cap,4);return Error::ok;}
+    if(h==wanted_anchors[1].hash){check(c.tail==4&&c.slots==1&&c.args[0]<=6);++m.cap_writes;if(m.fail_write)return Error::backend_fault;if(!m.ignore_write)m.cap=static_cast<int>(c.args[0]);return Error::ok;}
+    ++m.calls;
+    if(c.tail!=4||c.args[0]!=123||c.args[1]!=456)return Error::backend_fault;
+    int result=0;
+    if(h==player_anchors[0].hash){check(c.slots==3&&c.args[2]==0);result=200;}
+    else if(h==player_anchors[4].hash){check(c.slots==2);result=1;}
+    else if(h==player_anchors[5].hash){check(c.slots==2);result=3;}
+    else if(h==player_anchors[1].hash){check(c.slots==7&&c.args[2]==200&&c.args[3]==0&&c.args[4]==0&&c.args[5]==0&&c.args[6]==0);}
+    else if(h==player_anchors[2].hash||h==player_anchors[3].hash){check(c.slots==3&&c.args[2]==1);}
+    else if(h==player_anchors[6].hash){check(c.slots==2);}
+    else if(h==player_anchors[7].hash){check(c.slots==9&&c.args[4]==1&&c.args[5]==0&&c.args[6]==0&&c.args[7]==0);Vec3 v{};std::memcpy(&v,c.args+2,sizeof(v));check(v.x==10&&v.y==20&&v.z==30);float f=0;std::memcpy(&f,c.args+8,4);check(f==-1);}
+    else return Error::unknown_hash;
+    std::memcpy(c.result,&result,4);return Error::ok;
+}
+int main(){Mock m;Invoker inv(fake,&m,4);Guid p{123,456};GameSnapshot s{};s.player_valid=true;s.health=170;check(read_extras(inv,p,s)&&s.max_health==200&&s.visible&&s.wanted==3);check(execute_action(inv,p,{ActionKind::Heal},s));check(execute_action(inv,p,{ActionKind::God,true},s));check(execute_action(inv,p,{ActionKind::Visible,true},s));check(execute_action(inv,p,{ActionKind::ClearWanted},s));check(execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));check(m.calls==8);check(!valid_action({ActionKind::Teleport,false,INFINITY,0,0}));check(!valid_action({ActionKind::Teleport,false,30000,0,0}));s.in_vehicle=true;check(!execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));s.health=0;check(!execute_action(inv,p,{ActionKind::Heal},s));check(m.calls==8);WantedCap cap;check(cap.set(inv,true)&&cap.active()&&m.cap==0&&m.cap_writes==1);check(cap.set(inv,true)&&m.cap_writes==1);check(cap.set(inv,false)&&!cap.active()&&m.cap==5&&m.cap_writes==2);m.cap=6;check(cap.set(inv,true)&&m.cap==0);check(cap.set(inv,false)&&m.cap==6);m.cap=0;check(!cap.set(inv,true)&&!cap.active());check(cap.set(inv,false)&&m.cap==0);m.cap=4;check(cap.set(inv,true));m.cap=3;check(!cap.observe(m.cap)&&!cap.active());check(cap.set(inv,false)&&m.cap==3);m.cap=5;check(cap.set(inv,true));m.cap=2;check(cap.set(inv,false)&&m.cap==2&&!cap.active());m.cap=5;m.fail_write=true;check(!cap.set(inv,true));m.fail_write=false;check(!cap.observe(m.cap));m.ignore_write=true;check(!cap.set(inv,true));check(!cap.observe(m.cap));m.ignore_write=false;m.cap=9;check(!read_wanted_cap(inv));std::cout<<"Player action ABI, wanted cap ownership and restoration tests passed\n";}

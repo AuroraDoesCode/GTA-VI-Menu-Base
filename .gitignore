@@ -2,3 +2,22 @@
 /.vs/
 /CMakeUserPresets.json
 /aurora-test-scripts/
+# Build directories
+/build/
+/build-*/
+/dist/
+/out/
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CMakeUserPresets.json
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.pdb
+*.obj
+*.ilk

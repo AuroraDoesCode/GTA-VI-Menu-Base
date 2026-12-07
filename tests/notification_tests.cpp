@@ -1,0 +1,27 @@
+#include "notifications.hpp"
+#include <cassert>
+#include <iostream>
+using namespace aurora;
+using namespace std::chrono_literals;
+int main() {
+    Notifications q;
+    const Notifications::Time t{};
+    assert(q.push(" ~Test\nnotice~ ", NoticeTone::Info, false, t));
+    assert(q.items()[0].message == "Test notice");
+    assert(!q.push("Test notice", NoticeTone::Info, false, t + 499ms));
+    assert(q.push("Test notice", NoticeTone::Info, false, t + 500ms));
+    q.push("warning", NoticeTone::Warning, false, t + 600ms);
+    q.push("error", NoticeTone::Error, false, t + 700ms);
+    assert(q.items().size() == 3);
+    q.push("preview 1", NoticeTone::Info, true, t + 800ms);
+    q.push("preview 2", NoticeTone::Success, true, t + 900ms);
+    assert(q.items().size() == 3 && q.items().back().message == "preview 2");
+    assert(Notifications::progress(q.items().back(), t + 900ms) == 1.f);
+    assert(Notifications::opacity(q.items().back(), t + 900ms, true) >= .88f);
+    q.expire(t + 5100ms);
+    assert(q.items().empty());
+    assert(Notifications::clean(std::string(200, 'x')).size() == 140);
+    assert(Notifications::clean(" \n~") == "An unexpected error occurred");
+    q.push("clear", NoticeTone::Info, false, t); q.clear(); assert(q.items().empty());
+    std::cout << "Notification queue tests passed\n";
+}

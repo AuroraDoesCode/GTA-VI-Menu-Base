@@ -1,4 +1,6 @@
-# AuroraVI 0.3.4 — backbuffer evidence preview
+# AuroraVI 0.3.5 — independent composition preview (includes 0.3.4 native path)
+
+Historical notes for 0.3.5: see [AUTOMATIC_STARTUP.md](AUTOMATIC_STARTUP.md) for the current 0.4.4 default composition/native startup.
 
 An opt-in local/offline mod for a game installation you are authorised to modify. The new `AuroraVI.dll` does not masquerade as DXGI, export DXGI entry points or need a replacement `dxgi.dll`. The v0.3.1 proxy target remains a separate fallback. Do not use both at once. No injector, protection bypass or game files are supplied.
 
@@ -18,7 +20,7 @@ ctest --test-dir build-independent -C Release --output-on-failure
 
 The supplied GTA6 Mod SDK README describes a native mods directory in Darner versions supporting it (the README lists VIctory v2026.11.29.01 or later). For an installation with that supported native loader, copy `AuroraVI.dll` and its adjacent `AuroraVI/` folder to `%LOCALAPPDATA%/darner/mods/`. The older VIctory directory may be `%LOCALAPPDATA%/victory/mods/`. This is a top-level native DLL, not a `victory_mod_query` child plugin for the SDK. The SDK is not required. Alternatively the DLL may be loaded by an authorised in-process loader which retains its module handle for the life of the process. No manual remote loader is provided. We have not verified this particular loader version or its actual loading of AuroraVI. Remove the previous *Aurora* local DXGI proxy before testing; never remove or replace system DXGI or unrelated game dependencies. Do not combine with other graphics hook frameworks for the first test.
 
-The worker starts automatically on process attach, checks `darner.exe`, then waits for the visible process-owned window whose title contains `Americas | Darner` (case-insensitive). Title polling is bounded and performed away from Present. No graphics work is done in DllMain. Modes are read once from `AuroraVI/dll_mode.txt` **beside the DLL**, not beside darner.exe unless that is where the DLL lives. Defaults to `observe` with no hooks.
+As of v0.4.9 the worker starts automatically on process attach, regardless of executable filename, then waits for a visible, non-minimized process-owned window whose title contains `Americas |` (case-insensitive). Title polling is bounded and performed away from Present. No graphics work is done in DllMain. Modes are read once from `AuroraVI/dll_mode.txt` **beside the DLL**, not beside darner.exe unless that is where the DLL lives. The current default is `composition`; the example below explicitly opts into `observe`.
 
 ```powershell
 $root = "$env:LOCALAPPDATA\darner\mods\AuroraVI"
@@ -68,3 +70,25 @@ Exports: `AuroraVI_Status()` returns diagnostic phase (0 loading, 1 waiting, 2 o
 ## Verification
 
 The portable backbuffer evidence tests, 12 queue checks and native-invoker regression suite passed with GCC C++20. Windows hook execution and GPU inference were not tested. Windows COM integration and live queue association were not exercised. The renderer, Lua runtime, native discovery implementation and proxy source are unchanged. The independent host changes require Windows compilation and live testing. The late attachment method is a preview, not a verified replacement for the working proxy. No executable binaries are distributed.
+
+## 0.3.5: alternative composition path for frame generation
+
+Darner v2026.12.04.01 logs an NVIDIA Streamline 2.14.16 proxy swapchain, an upgraded direct queue and asynchronous submissions. The observed v0.3.4 native menu disappears in active gameplay with frame generation and returns when frame generation is disabled. This is consistent with a changed present path but does not prove which stage loses the UI. NVIDIA's [Streamline programming guide §5.2–5.3](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuide.md#52-sl-and-third-party-overlays) warns about multiple queues and asynchronous presents; [DLSS-G resource tagging](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS_G.md) describes engine-owned UI/HUDless resources. Aurora does not have a verified engine composition callback or its frame tokens and resource lifetimes, so it does not replace tags or hook undocumented Streamline internals.
+
+New opt-in mode `composition` instead uses Windows DirectComposition and an Aurora-owned D3D12 device, direct queue, premultiplied-alpha swapchain, and non-activating topmost window. This is still the independent AuroraVI DLL, but the UI is composed by Windows above the windowed game, **not drawn into its backbuffer**. It installs no MinHook graphics hooks and does not modify Streamline or game-owned graphics resources. It uses the same dashboard and icons, with Lua and the native bridge disabled. It tracks the target client rectangle, hides if the game loses foreground/minimizes or the menu closes, and clips the window to the menu region so it does not intercept clicks elsewhere. Input is polled; the game can still receive raw input. F7 toggles the menu, including when hidden; initial state is hidden. No `allow_inferred_queue.txt` is required in this mode.
+
+Build using the existing independent CMake configuration. Set `dll_mode.txt` to `composition`, `game_mode.txt` to `off`, restart and load the DLL. Enable frame generation and test in windowed/borderless gameplay. Expected messages:
+
+```
+AuroraVI 0.3.5 composition preview; static CRT; no DXGI proxy
+composition
+Visible Americas window confirmed by worker
+Independent DirectComposition host ready; no game hooks or shared GPU resources; F7 opens AuroraVI
+First independent composition frame presented
+```
+
+Test F7, navigation, pause/unpause, FG on/off, move/resize, minimize, alt-tab and close. No guarantee of exclusive fullscreen, independent flip, screenshot capture or frame pacing; desktop composition may affect performance/latency. It can fail on some GPU/runtime/Windows configurations. If it fails, return to `menu` with FG off and the previous inference opt-in, or the untouched v0.3.4 archive. This is a compatibility workaround, not a verified fix to Streamline's native composition pipeline.
+
+The existing native modes remain available. With `menu` selected, diagnostic summaries every five seconds of eligible callbacks show callback and render-path call counts and the latest reason (e.g. owner thread mismatch, waiting for queue evidence, not foreground, unsupported format, render path completed). A render-path completion can include an empty/hidden menu; it is not proof that a frame is displayed. No summaries if no eligible callback runs. Send logs from before and after FG toggling for native investigation. No automatic queue selection changes were made.
+
+Validation: portable layout, queue, backbuffer and native invoker tests only. Windows compilation and live composition behavior require local testing.

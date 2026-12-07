@@ -61,3 +61,7 @@ Game/player/vehicle/world APIs, native invocation, memory access, DLL injection,
 ## Optional native discovery bridge (0.3.1)
 
 `game.status()`, `game.native_count()` and `game.ambiguous_count()` return diagnostic snapshots. The earlier `game.ticks()`, `game.request_mission_hash()` and `game.mission_hash()` remain for source compatibility but the live bridge returns 0, false and nil respectively. No actual engine calls or arbitrary native invocation are exposed to Lua. See [GAME_API.md](GAME_API.md).
+
+## Live composition-host player API (0.4.1)
+
+The earlier limitations above describe the standalone preview. Composition mode now offers a live read-only snapshot and an opt-in typed player action API. See [PLAYER_API.md](PLAYER_API.md) for the complete list and setup. Scripts are still loaded manually; a successful action return means accepted into a queue, not completed.

@@ -10,6 +10,8 @@ struct Port:UiPort{bool clicked=true;int calls=0;void text(const char*)override{
 struct MockGame final:GamePort {
     GameSnapshot value{"simulation tick ready (calls)",12,true,false,0};
     bool pending=false;
+    int actions=0;
+    bool request_player_action(PlayerAction a) noexcept override{if(!value.writes_enabled)return false;++actions;return a.kind!=ActionKind::Teleport||a.x==10;}
     GameSnapshot snapshot() const noexcept override{return value;}
     bool request_mission_hash() noexcept override{if(pending||!value.calls_enabled)return false;pending=true;return true;}
 };
@@ -24,5 +26,12 @@ script.on_unload(function() logger.info('unload passed') end))");
     MockGame mock;Scripts connected(root,&mock);
     put("game_test.lua",R"(assert(game.ticks()==12);assert(game.mission_hash()==nil);assert(game.request_mission_hash());assert(not game.request_mission_hash());script.spawn(function() script.wait(0); assert(game.mission_hash()==0); logger.info('zero mission result passed'); script.wait(0); assert(game.mission_hash()==0xDEADBEEF);logger.info('nonzero mission result passed') end))");
     require(connected.load("game_test.lua")&&mock.pending,"game request and coalescing");connected.tick();mock.value.result_valid=true;mock.value.mission_hash=0;connected.tick();require(has(connected,"zero mission result passed"),"zero mission result");mock.value.mission_hash=0xDEADBEEF;connected.tick();require(has(connected,"nonzero mission result passed"),"nonzero mission result");
+    mock.value.player_valid=true;mock.value.writes_enabled=true;mock.value.extras_valid=true;mock.value.max_health=200;mock.value.wanted=3;
+    put("player_api.lua",R"(local p=game.player();assert(p and p.writes_enabled and p.max_health==200 and p.wanted==3);assert(game.heal());assert(game.set_god_mode(true));assert(game.set_visible(false));assert(game.clear_wanted());assert(game.set_never_wanted(true));assert(game.teleport(10,20,30));assert(not game.teleport(99999,0,0));local status,done,failed=game.action_status();assert(status and done==0 and failed==0))");
+    require(connected.load("player_api.lua")&&mock.actions==6,"typed Lua actions");
+    put("notifications.lua", R"(assert(notifications.push('test toast', 'warning')); assert(not ui.notify('test toast', 'warning')); ui.on_draw(function() assert(ui.notify('draw toast', 'success')) end))");
+    require(s.load("notifications.lua"), "Lua notification API");
+    s.draw("notifications.lua", port);
+    require(std::any_of(s.notifications().items().begin(),s.notifications().items().end(),[](const auto& n){return n.message=="draw toast" && n.tone==NoticeTone::Success;}),"Lua toast delivery");
     std::cout<<"All runtime tests passed\n";
 }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}std::filesystem::remove_all(root);return 0;}
