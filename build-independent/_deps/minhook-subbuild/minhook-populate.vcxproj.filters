@@ -1,0 +1,44 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-mkdir.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-download.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-update.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-patch.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-configure.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-build.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-install.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\a9acdc8facbc150266c7ef7bbb23f1bf\minhook-populate-test.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\9e79bdfb22de62bbbcd3de454a3f2c07\minhook-populate-complete.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\b6be8efa77b286dfe8a290d840839fcb\minhook-populate.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\minhook-subbuild\CMakeFiles\minhook-populate" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{DEC4E6DF-7A5E-3C81-94A5-1F884314D303}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

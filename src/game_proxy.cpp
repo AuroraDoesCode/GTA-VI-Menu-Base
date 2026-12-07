@@ -1,5 +1,6 @@
-// Optional local DXGI host. No game memory, native calls, or trainer code.
+// Optional local DXGI host; experimental game API is independent of rendering.
 #include "dashboard.hpp"
+#include "game_bridge.hpp"
 #include <imgui_impl_win32.h>
 #include <dxgi1_4.h>
 #include <atomic>
@@ -68,6 +69,11 @@ DWORD WINAPI title_probe(void*) noexcept {
                 if(GetWindowTextW(hwnd,title,256)>0 && _wcsicmp(title,L"Americas")==0 && title_candidate.load()==hwnd) {
                     title_confirmed.store(hwnd);
                     log("Americas title confirmed by independent window probe");
+                    if(mode()==Mode::Overlay){
+                        try { std::ifstream f(module_dir(self_module)/L"AuroraVI"/L"game_mode.txt");
+                            std::string requested="off"; if(f>>requested)aurora::initialise_game_bridge(requested.c_str(),log);
+                        }catch(...){log("Game API configuration failed; graphics unaffected");}
+                    }
                     return 0;
                 }
             }
@@ -181,7 +187,7 @@ void overlay(void* key,IDXGISwapChain* base,UINT flags) noexcept {
         if((mode()==Mode::Menu||mode()==Mode::Overlay)&&!s.ui){
             auto root=module_dir(self_module)/L"AuroraVI";
             std::filesystem::create_directories(root/L"assets");
-            if(mode()==Mode::Overlay){s.scripts=std::make_unique<aurora::Scripts>(root/L"scripts");log("Lua script manager created; scripts load only on request");}
+            if(mode()==Mode::Overlay){s.scripts=std::make_unique<aurora::Scripts>(root/L"scripts",&aurora::game_bridge());log("Lua script manager created; scripts load only on request");}
             s.ui=std::make_unique<aurora::Dashboard>(*s.gfx,s.scripts.get(),root/L"assets",true);
             log("Dashboard ready; F7 opens AuroraVI");
         }
@@ -271,7 +277,7 @@ HRESULT STDMETHODCALLTYPE create_hwnd(IDXGIFactory2* f,IUnknown* q,HWND w,const 
 HRESULT STDMETHODCALLTYPE create_core(IDXGIFactory2* f,IUnknown* q,IUnknown* w,const DXGI_SWAP_CHAIN_DESC1* d,IDXGIOutput* r,IDXGISwapChain1** out){auto fn=original<CreateCore>(f,16);if(!fn)return E_FAIL;CreateGuard guard;if(!guard.nested)log("CreateCore swapchain entered");auto hr=fn(f,q,w,d,r,out);if(!guard.nested){log_hr("CreateCore swapchain",hr);if(SUCCEEDED(hr)&&out&&*out)register_chain(q,*out,nullptr);}return hr;}
 HRESULT STDMETHODCALLTYPE create_composition(IDXGIFactory2* f,IUnknown* q,const DXGI_SWAP_CHAIN_DESC1* d,IDXGIOutput* r,IDXGISwapChain1** out){auto fn=original<CreateComposition>(f,24);if(!fn)return E_FAIL;CreateGuard guard;if(!guard.nested)log("CreateComposition swapchain entered");auto hr=fn(f,q,d,r,out);if(!guard.nested){log_hr("CreateComposition swapchain",hr);if(SUCCEEDED(hr)&&out&&*out)register_chain(q,*out,nullptr);}return hr;}
 void register_factory(IUnknown* p) noexcept {try{if(!enabled()||!p)return;
-    static const bool build_logged=(log("AuroraVI 0.2.5: asynchronous window probe; static CRT; no Release hook"),true);(void)build_logged;
+    static const bool build_logged=(log("AuroraVI 0.3.1: native discovery preview; asynchronous window probe; static CRT"),true);(void)build_logged;
     if(mode()==Mode::Forward)return;
     static bool first=[](){char msg[128]{};std::snprintf(msg,sizeof(msg),"DXGI factory detected: %s mode",mode_name(mode()));log(msg);return true;}();(void)first;
     auto extended=[](IDXGIFactory2* f){patch(f,10,reinterpret_cast<void*>(&create));patch(f,15,reinterpret_cast<void*>(&create_hwnd));patch(f,16,reinterpret_cast<void*>(&create_core));patch(f,24,reinterpret_cast<void*>(&create_composition));};

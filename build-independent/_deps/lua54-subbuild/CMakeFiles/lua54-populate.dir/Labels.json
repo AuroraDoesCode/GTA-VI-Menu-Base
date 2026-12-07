@@ -1,0 +1,46 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/lua54-populate"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/b7eb55cde6019386192b65c41ce1e11a/lua54-populate.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/e5fbf26325fb0782bc579bca7c4f0718/lua54-populate-complete.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-build.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-configure.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-download.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-install.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-mkdir.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-patch.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-test.rule"
+		},
+		{
+			"file" : "H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/lua54-subbuild/CMakeFiles/4f2c02f9576800ce6ccb6c88a986d104/lua54-populate-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"lua54-populate"
+		],
+		"name" : "lua54-populate"
+	}
+}

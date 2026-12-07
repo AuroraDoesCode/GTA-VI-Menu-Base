@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\lua54-subbuild\CMakeFiles\b7eb55cde6019386192b65c41ce1e11a\generate.stamp.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{C01C965A-67D7-3B4A-82D3-4DD1BD0B19AC}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+# CMake generation dependency list for this directory.
+C:/Program Files/CMake/share/cmake-4.5/Modules/BasicConfigVersion-AnyNewerVersion.cmake.in
+C:/Program Files/CMake/share/cmake-4.5/Modules/CMakePackageConfigHelpers.cmake
+C:/Program Files/CMake/share/cmake-4.5/Modules/WriteBasicConfigVersionFile.cmake
+H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/CMakeFiles/cmake.verify_globs
+H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/minhook-src/CMakeLists.txt
+H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/minhook-src/cmake/minhook-config.cmake.in

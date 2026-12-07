@@ -1,7 +1,7 @@
-# AuroraVI — C++ Foundation 0.1.0
+# AuroraVI — C++ Foundation 0.3.1 (native invoker discovery preview)
 
 An independent, blank C++20 / DirectX 12 / Dear ImGui / Lua 5.4 development preview.
-The existing Rust/Menyoo-derived project is deliberately not part of this build. Keep it archived separately as a reference. No existing gameplay features, memory offsets, hooks, loaders, or game DLLs are included. This is a standalone Windows executable, not an in-game mod.
+The existing Rust/Menyoo-derived project is deliberately not part of this build. Keep it archived separately as a reference. No inherited gameplay features or game DLLs are included. The standalone preview and optional DXGI host are separate targets. The new optional game bridge discovers native handler candidates by identifier from the loaded image. No fixed game RVA map, simulation detour or live native calls are included; the previous 0.3.0 build remains a separate reference.
 
 ## Build on Windows
 
@@ -43,13 +43,13 @@ The GPU renderer uses unmodified upstream Win32 and DX12 ImGui backends. It owns
 
 ## Validation / scope
 
-Portable C++ runtime smoke tests passed against the container's system Lua 5.4 shared library using temporary ABI declarations, because Lua development headers and network access were unavailable. The included CMake tests use the official downloaded headers in a normal build. The Windows/DX12 application, CMake dependency download, mouse interactions and visual layout are not compiled or live-tested here. Do not replace your game's `dxgi.dll` with this executable. Game integration is a separate future development stage.
+Portable C++ runtime smoke tests passed against the container's system Lua 5.4 shared library using temporary ABI declarations, because Lua development headers and network access were unavailable. The included CMake tests use the official downloaded headers in a normal build. The Windows/DX12 application, CMake dependency download, mouse interactions and visual layout are not compiled or live-tested here. Do not replace your game's `dxgi.dll` with this executable. The game host and game bridge have their own staged validation instructions below.
 
 See `docs/LUA_API.md`, `docs/REFERENCE.md`, and `THIRD_PARTY.md`.
 
 ## Experimental in-game host (0.2.0)
 
-See [GAME_HOST.md](docs/GAME_HOST.md) for the optional Windows DXGI DLL build, installation, limitations and recovery instructions. The original standalone target is still available. The game host is unverified on Windows; the independent Lua runtime tests pass. No trainer code or RVAs are included.
+See [GAME_HOST.md](docs/GAME_HOST.md) for the optional Windows DXGI DLL build, installation, limitations and recovery instructions. The original standalone target is still available. The v0.2.5 host was confirmed by the user to render the menu and load example.lua in-game; the new v0.3.1 discovery bridge is unverified on Windows. No trainer code or RVAs were included in the 0.2.0 host.
 
 ## Game host v0.2.4
 
@@ -58,3 +58,19 @@ Start with the validated Present-only path and follow [staged rendering diagnost
 ## Game host v0.2.5
 
 Capture no longer checks the window title. Later render stages use an independent process-lifetime title probe; Present never waits for it. Re-test capture first. See staged diagnostics.
+
+## Native API 0.3.1 (discovery preview)
+
+See [GAME_API.md](docs/GAME_API.md) for opt-in discovery and typed mock-backend tests. Default is off. Keep the v0.2.5 archive intact. The new portable C++ native tests were compiled and passed under GCC with address/undefined-behaviour sanitizers; Windows discovery, current Lua runtime regression tests and actual engine execution were not tested in this revision.
+
+## Independent DLL v0.3.2 (preview)
+
+See [INDEPENDENT_DLL.md](docs/INDEPENDENT_DLL.md) for the new non-proxy `AuroraVI.dll`, supported loader workflow, staged diagnostics and limitations. The old `dxgi.dll` target remains optional; do not load both together. No Windows live tests were performed for this revision.
+
+## Independent DLL v0.3.3 (queue association preview)
+
+See [INDEPENDENT_DLL.md](docs/INDEPENDENT_DLL.md). Same-device submissions are diagnostic only. Rendering now waits for a verified queue from a game-owned swapchain creation or ResizeBuffers1 event. Already-created swapchains may never emit either event; no forced resize or arbitrary fallback selection is used.
+
+## Independent DLL v0.3.4 (backbuffer evidence preview)
+
+See [INDEPENDENT_DLL.md](docs/INDEPENDENT_DLL.md). Capture mode now collects legacy backbuffer transition evidence across submitted command lists without requiring a swapchain recreation. Inferred rendering is disabled by default; explicit DXGI association remains preferred. Portable evidence tests pass; Windows integration is unverified.

@@ -1,3 +1,8 @@
+#if defined(AURORA_INDEPENDENT_DLL)
+#define AURORA_GAME_VERSION "0.3.4"
+#else
+#define AURORA_GAME_VERSION "0.3.1"
+#endif
 #include "dashboard.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -52,7 +57,7 @@ void Dashboard::draw(){
         if(atlas_){int n=Icons[i];float u=(n%5)/5.0f,v=(n/5)/4.0f;dl->AddImage(atlas_,{a.x+13,a.y+11},{a.x+35,a.y+33},{u,v},{u+0.2f,v+0.25f});}
         text(dl,a.x+46,a.y+11,page_==i?White:Muted,Pages[i],18);if(hit)page_=i;ImGui::PopID();
     }
-    ImGui::EndChild();text(d,p.x+24,p.y+h-62,Muted,"C++20 / DIRECTX 12",15);text(d,p.x+24,p.y+h-39,accent,in_game_?(scripts_?"Lua 5.4 / 0.2.4":"Menu test / 0.2.4"):"Lua 5.4 / 0.1.0",16);
+    ImGui::EndChild();text(d,p.x+24,p.y+h-62,Muted,"C++20 / DIRECTX 12",15);text(d,p.x+24,p.y+h-39,accent,in_game_?(scripts_?"Lua 5.4 / " AURORA_GAME_VERSION:"Menu test / " AURORA_GAME_VERSION):"Lua 5.4 / 0.1.0",16);
     float cx=side+30,cw=std::max(1.0f,w-cx-30);
     text(d,p.x+cx,p.y+27,White,Pages[page_],25);text(d,p.x+cx,p.y+61,Muted,in_game_?"AuroraVI / in-game graphics host":"AuroraVI / independent development preview",16);
     ImGui::SetCursorPos({w-56,16});if(ImGui::Button("X###hide",{32,30}))visible_=false;

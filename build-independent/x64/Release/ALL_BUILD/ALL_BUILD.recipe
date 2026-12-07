@@ -1,0 +1,32 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <ProjectOutputs>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\x64\Release\ZERO_CHECK</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\Release\AuroraVI.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\Release\aurora_backbuffer_tests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\independent\Release\AuroraVI.dll</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\Release\aurora_native_tests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\Release\aurora_queue_tests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\Release\aurora_runtime_tests.exe</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\x64\Release\ALL_BUILD</FullPath>
+    </ProjectOutput>
+  </ProjectOutputs>
+  <ContentFiles />
+  <SatelliteDlls />
+  <NonRecipeFileRefs />
+</Project>

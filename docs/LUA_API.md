@@ -57,3 +57,7 @@ Each Lua state has an 8 MiB allocator limit, up to 16 tasks and a 50,000 Lua ins
 ## Not implemented
 
 Game/player/vehicle/world APIs, native invocation, memory access, DLL injection, game input capture, in-game overlay, retained old `imgui.submit`, and an external plugin ABI are deliberately absent. The first stage is an independently testable UI and scripting foundation.
+
+## Optional native discovery bridge (0.3.1)
+
+`game.status()`, `game.native_count()` and `game.ambiguous_count()` return diagnostic snapshots. The earlier `game.ticks()`, `game.request_mission_hash()` and `game.mission_hash()` remain for source compatibility but the live bridge returns 0, false and nil respectively. No actual engine calls or arbitrary native invocation are exposed to Lua. See [GAME_API.md](GAME_API.md).

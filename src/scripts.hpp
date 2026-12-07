@@ -1,4 +1,5 @@
 #pragma once
+#include "game_api.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -19,7 +20,7 @@ public:
 class Scripts {
 public:
     struct Entry { std::filesystem::path file; bool running; std::string status; };
-    explicit Scripts(std::filesystem::path directory);
+    explicit Scripts(std::filesystem::path directory, GamePort* game = nullptr);
     ~Scripts();
     Scripts(const Scripts&) = delete;
     Scripts& operator=(const Scripts&) = delete;
@@ -35,6 +36,7 @@ public:
 private:
     struct Instance;
     std::filesystem::path directory_;
+    GamePort* game_ = nullptr;
     std::vector<std::unique_ptr<Instance>> active_;
     std::vector<std::string> logs_;
     std::filesystem::path resolve(const std::filesystem::path&) const;

@@ -1,0 +1,14 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project>
+  <ProjectOutputs>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\x64\Release\ZERO_CHECK</FullPath>
+    </ProjectOutput>
+    <ProjectOutput>
+      <FullPath>H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\independent\Release\AuroraVI.dll</FullPath>
+    </ProjectOutput>
+  </ProjectOutputs>
+  <ContentFiles />
+  <SatelliteDlls />
+  <NonRecipeFileRefs />
+</Project>

@@ -110,6 +110,15 @@ struct Scripts::Instance {
         if (!(w > 0 && h > 0 && w <= 1024 && h <= 1024)) return luaL_error(s,"image size must be 1..1024");
         lua_pushboolean(s, ui(s).image(path,w,h)); return 1;
     }
+    static GameSnapshot game_state(lua_State* s) noexcept {
+        auto* g=self(s).owner.game_;return g?g->snapshot():GameSnapshot{};
+    }
+    static int game_native_count(lua_State* s) { lua_pushinteger(s,static_cast<lua_Integer>(game_state(s).native_count));return 1; }
+    static int game_ambiguous_count(lua_State* s) { lua_pushinteger(s,static_cast<lua_Integer>(game_state(s).ambiguous_count));return 1; }
+    static int game_status(lua_State* s) { lua_pushstring(s,game_state(s).status);return 1; }
+    static int game_ticks(lua_State* s) { lua_pushinteger(s,static_cast<lua_Integer>(game_state(s).ticks));return 1; }
+    static int game_request(lua_State* s) { auto* g=self(s).owner.game_;lua_pushboolean(s,g&&g->request_mission_hash());return 1; }
+    static int game_mission(lua_State* s) { auto v=game_state(s);if(v.result_valid)lua_pushinteger(s,v.mission_hash);else lua_pushnil(s);return 1; }
     void table(const char* name_, std::initializer_list<std::pair<const char*, lua_CFunction>> members) {
         lua_newtable(L);
         for (auto [key, fn] : members) { lua_pushlightuserdata(L,this); lua_pushcclosure(L,fn,1); lua_setfield(L,-2,key); }
@@ -121,6 +130,7 @@ struct Scripts::Instance {
             luaL_requiref(s,name_,fn,1); lua_pop(s,1);
         }
         for (auto name_ : {"dofile","loadfile","load","collectgarbage","pcall","xpcall","print","setmetatable"}) { lua_pushnil(s); lua_setglobal(s,name_); }
+        i.table("game",{{"status",game_status},{"native_count",game_native_count},{"ambiguous_count",game_ambiguous_count},{"ticks",game_ticks},{"request_mission_hash",game_request},{"mission_hash",game_mission}});
         i.table("logger",{{"info",log_info}});
         i.table("script",{{"spawn",spawn},{"wait",wait},{"on_unload",on_unload}});
         i.table("ui",{{"on_draw",on_draw},{"text",text},{"button",button},{"checkbox",checkbox},{"slider",slider},{"image",image}});
@@ -159,7 +169,7 @@ struct Scripts::Instance {
         }
     }
 };
-Scripts::Scripts(std::filesystem::path directory):directory_(std::filesystem::absolute(std::move(directory))) { std::filesystem::create_directories(directory_); }
+Scripts::Scripts(std::filesystem::path directory,GamePort* game):directory_(std::filesystem::absolute(std::move(directory))),game_(game) { std::filesystem::create_directories(directory_); }
 Scripts::~Scripts() { unload_all(); }
 std::filesystem::path Scripts::resolve(const std::filesystem::path& file) const {
     if (file.empty() || file.has_parent_path() || file.extension() != ".lua") throw std::runtime_error("expected a .lua filename in scripts/");

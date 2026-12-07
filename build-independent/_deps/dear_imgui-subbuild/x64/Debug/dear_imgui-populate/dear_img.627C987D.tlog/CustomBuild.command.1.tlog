@@ -1,0 +1,152 @@
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-MKDIR.RULE
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -Dcfgdir=/Debug -P H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/tmp/dear_imgui-populate-mkdirs.cmake
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-mkdir
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-DOWNLOAD.RULE
+setlocal
+cd H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps
+if %errorlevel% neq 0 goto :cmEnd
+H:
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/download-dear_imgui-populate.cmake
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/verify-dear_imgui-populate.cmake
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE -P H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/extract-dear_imgui-populate.cmake
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-download
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-UPDATE.RULE
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-update
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-PATCH.RULE
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-patch
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-CONFIGURE.RULE
+setlocal
+cd H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\dear_imgui-build
+if %errorlevel% neq 0 goto :cmEnd
+H:
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-configure
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-BUILD.RULE
+setlocal
+cd H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\dear_imgui-build
+if %errorlevel% neq 0 goto :cmEnd
+H:
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-build
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-INSTALL.RULE
+setlocal
+cd H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\dear_imgui-build
+if %errorlevel% neq 0 goto :cmEnd
+H:
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-install
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\09634A55F44E03D88A2208E6E006ABAD\DEAR_IMGUI-POPULATE-TEST.RULE
+setlocal
+cd H:\AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source\AuroraVI-Foundation\build-independent\_deps\dear_imgui-build
+if %errorlevel% neq 0 goto :cmEnd
+H:
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E echo_append
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-test
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\3DA83594AC56D29C10CE7FE0775381D8\DEAR_IMGUI-POPULATE-COMPLETE.RULE
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -E make_directory H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/CMakeFiles/Debug
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/CMakeFiles/Debug/dear_imgui-populate-complete
+if %errorlevel% neq 0 goto :cmEnd
+"C:\Program Files\CMake\bin\cmake.exe" -E touch H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/dear_imgui-populate-prefix/src/dear_imgui-populate-stamp/Debug/dear_imgui-populate-done
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKEFILES\9B16AD7BDFCFC0433CA98984C74DA2F0\DEAR_IMGUI-POPULATE.RULE
+setlocal
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
+^H:\AURORAVI-CPP-V0.3.4-BACKBUFFER-EVIDENCE-PREVIEW-SOURCE\AURORAVI-FOUNDATION\BUILD-INDEPENDENT\_DEPS\DEAR_IMGUI-SUBBUILD\CMAKELISTS.TXT
+setlocal
+"C:\Program Files\CMake\bin\cmake.exe" -SH:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild -BH:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild --check-stamp-file H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/dear_imgui-subbuild/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd
