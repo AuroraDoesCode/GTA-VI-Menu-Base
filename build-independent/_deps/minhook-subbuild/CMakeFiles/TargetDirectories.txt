@@ -1,3 +1,0 @@
-H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/minhook-subbuild/CMakeFiles/minhook-populate.dir
-H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/minhook-subbuild/CMakeFiles/ALL_BUILD.dir
-H:/AuroraVI-Cpp-v0.3.4-backbuffer-evidence-preview-source/AuroraVI-Foundation/build-independent/_deps/minhook-subbuild/CMakeFiles/ZERO_CHECK.dir
