@@ -7,7 +7,7 @@ script.spawn(function()
     end
 end)
 ui.on_draw(function()
-    ui.text("AuroraVI / Lua example")
+    ui.text("Aurora / Lua example")
     ui.text("Scheduler ticks: " .. ticks)
     if ui.button("Click me") then
         clicks = clicks + 1

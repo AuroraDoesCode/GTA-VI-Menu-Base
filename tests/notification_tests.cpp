@@ -1,4 +1,5 @@
 #include "notifications.hpp"
+#include "notification_layout.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aurora;
@@ -23,5 +24,13 @@ int main() {
     assert(Notifications::clean(std::string(200, 'x')).size() == 140);
     assert(Notifications::clean(" \n~") == "An unexpected error occurred");
     q.push("clear", NoticeTone::Info, false, t); q.clear(); assert(q.items().empty());
-    std::cout << "Notification queue tests passed\n";
+    const auto large = notification_layout(1920, 1080, 3);
+    assert(large.x == 1476 && large.y == 24 && large.width == 420 && large.count == 3);
+    assert(large.y + 2 * (large.height + large.gap) + large.height <= 1080 - 24);
+    const auto small = notification_layout(640, 360, 3);
+    assert(small.x + small.width == 640 - 24 && small.count == 3);
+    assert(notification_layout(640, 200, 3).count == 1);
+    assert(notification_layout(200, 720, 3).count == 0);
+    assert(notification_layout(1920, 1080, 0).count == 0);
+    std::cout << "Notification queue and top-right layout tests passed\n";
 }

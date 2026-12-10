@@ -21,4 +21,63 @@ Error fake(void* p,Hash h,Context& c) noexcept {
     else return Error::unknown_hash;
     std::memcpy(c.result,&result,4);return Error::ok;
 }
-int main(){Mock m;Invoker inv(fake,&m,4);Guid p{123,456};GameSnapshot s{};s.player_valid=true;s.health=170;check(read_extras(inv,p,s)&&s.max_health==200&&s.visible&&s.wanted==3);check(execute_action(inv,p,{ActionKind::Heal},s));check(execute_action(inv,p,{ActionKind::God,true},s));check(execute_action(inv,p,{ActionKind::Visible,true},s));check(execute_action(inv,p,{ActionKind::ClearWanted},s));check(execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));check(m.calls==8);check(!valid_action({ActionKind::Teleport,false,INFINITY,0,0}));check(!valid_action({ActionKind::Teleport,false,30000,0,0}));s.in_vehicle=true;check(!execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));s.health=0;check(!execute_action(inv,p,{ActionKind::Heal},s));check(m.calls==8);WantedCap cap;check(cap.set(inv,true)&&cap.active()&&m.cap==0&&m.cap_writes==1);check(cap.set(inv,true)&&m.cap_writes==1);check(cap.set(inv,false)&&!cap.active()&&m.cap==5&&m.cap_writes==2);m.cap=6;check(cap.set(inv,true)&&m.cap==0);check(cap.set(inv,false)&&m.cap==6);m.cap=0;check(!cap.set(inv,true)&&!cap.active());check(cap.set(inv,false)&&m.cap==0);m.cap=4;check(cap.set(inv,true));m.cap=3;check(!cap.observe(m.cap)&&!cap.active());check(cap.set(inv,false)&&m.cap==3);m.cap=5;check(cap.set(inv,true));m.cap=2;check(cap.set(inv,false)&&m.cap==2&&!cap.active());m.cap=5;m.fail_write=true;check(!cap.set(inv,true));m.fail_write=false;check(!cap.observe(m.cap));m.ignore_write=true;check(!cap.set(inv,true));check(!cap.observe(m.cap));m.ignore_write=false;m.cap=9;check(!read_wanted_cap(inv));std::cout<<"Player action ABI, wanted cap ownership and restoration tests passed\n";}
+struct HeatMock {
+    int score = 42;
+    int clears = 0, reports = 0, reads = 0;
+    bool clear_fault = false, report_fault = false, keep_score = false;
+};
+Error heat_fake(void* ptr, Hash h, Context& c) noexcept {
+    auto& m = *static_cast<HeatMock*>(ptr);
+    check(c.tail == 4);
+    if (h == heat_anchors[1].hash) {
+        check(c.slots == 0);
+        ++m.reports;
+        return m.report_fault ? Error::backend_fault : Error::ok;
+    }
+    check(c.slots == 2 && c.args[0] == 123 && c.args[1] == 456);
+    if (h == player_anchors[6].hash) {
+        ++m.clears;
+        if (m.clear_fault) return Error::backend_fault;
+        if (!m.keep_score) m.score = 0;
+        return Error::ok;
+    }
+    if (h == heat_anchors[0].hash) {
+        ++m.reads;
+        std::memcpy(c.result, &m.score, 4);
+        return Error::ok;
+    }
+    return Error::unknown_hash;
+}
+void test_heat() {
+    HeatMock m;
+    Invoker inv(heat_fake, &m, 4);
+    GameSnapshot s{};
+    s.player_valid = s.extras_valid = true;
+    s.health = 170;
+    s.wanted = 0;
+    s.wanted_score_available = s.police_reports_available = true;
+    Guid ped{123, 456};
+    auto r = clear_wanted_and_reports(inv, ped, s);
+    check(r.cleared && r.reports_cancelled && r.score_known && r.score == 0);
+    check(m.clears == 1 && m.reports == 1 && m.reads == 1);
+    m.keep_score = true; m.score = 42;
+    r = clear_wanted_and_reports(inv, ped, s);
+    check(r.cleared && r.score_known && r.score == 42);
+    m.report_fault = true;
+    r = clear_wanted_and_reports(inv, ped, s);
+    check(r.cleared && !r.reports_cancelled && r.score_known);
+    m.clear_fault = true;
+    const int reports = m.reports, reads = m.reads;
+    r = clear_wanted_and_reports(inv, ped, s);
+    check(!r.cleared && m.reports == reports && m.reads == reads);
+    m.clear_fault = false;
+    s.wanted_score_available = s.police_reports_available = false;
+    r = clear_wanted_and_reports(inv, ped, s);
+    check(r.cleared && !r.score_known && !r.reports_cancelled);
+    check(m.reports == reports && m.reads == reads);
+    s.health = 0;
+    check(!clear_wanted_and_reports(inv, ped, s).cleared);
+    m.score = -1;
+    check(!read_wanted_score(inv, ped));
+}
+int main(){test_heat();Mock m;Invoker inv(fake,&m,4);Guid p{123,456};GameSnapshot s{};s.player_valid=true;s.health=170;check(read_extras(inv,p,s)&&s.max_health==200&&s.visible&&s.wanted==3);check(execute_action(inv,p,{ActionKind::Heal},s));check(execute_action(inv,p,{ActionKind::God,true},s));check(execute_action(inv,p,{ActionKind::Visible,true},s));check(execute_action(inv,p,{ActionKind::ClearWanted},s));check(execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));check(m.calls==8);check(!valid_action({ActionKind::Teleport,false,INFINITY,0,0}));check(!valid_action({ActionKind::Teleport,false,30000,0,0}));s.in_vehicle=true;check(!execute_action(inv,p,{ActionKind::Teleport,false,10,20,30},s));s.health=0;check(!execute_action(inv,p,{ActionKind::Heal},s));check(m.calls==8);WantedCap cap;check(cap.set(inv,true)&&cap.active()&&m.cap==0&&m.cap_writes==1);check(cap.set(inv,true)&&m.cap_writes==1);check(cap.set(inv,false)&&!cap.active()&&m.cap==5&&m.cap_writes==2);m.cap=6;check(cap.set(inv,true)&&m.cap==0);check(cap.set(inv,false)&&m.cap==6);m.cap=0;check(!cap.set(inv,true)&&!cap.active());check(cap.set(inv,false)&&m.cap==0);m.cap=4;check(cap.set(inv,true));m.cap=3;check(!cap.observe(m.cap)&&!cap.active());check(cap.set(inv,false)&&m.cap==3);m.cap=5;check(cap.set(inv,true));m.cap=2;check(cap.set(inv,false)&&m.cap==2&&!cap.active());m.cap=5;m.fail_write=true;check(!cap.set(inv,true));m.fail_write=false;check(!cap.observe(m.cap));m.ignore_write=true;check(!cap.set(inv,true));check(!cap.observe(m.cap));m.ignore_write=false;m.cap=9;check(!read_wanted_cap(inv));std::cout<<"Player action ABI, wanted cap ownership and restoration tests passed\n";}

@@ -1,0 +1,3 @@
+# GTA VI balanced wheel overlay preview
+
+Baseline: VI-balanced-wheel-planner. Menyoo DX12 `src/trainer.rs` documents six weapon display categories. The existing round-robin display selection helper is now accessible under GTA VI > Player > Weapons > Weapon collections > Balanced wheel planner. Enter local display names (one per line) in each category. The preview selects up to 12 distinct names. Entries are transient and are not an inventory catalogue. No game identifiers, grant calls, native invocation, or inventory readback added. Existing weapon actions and unlimited ammo unchanged. Other editions do not show the planner. The portable tests cover the parser and selection; Windows dashboard compilation and live overlay testing are not verified.

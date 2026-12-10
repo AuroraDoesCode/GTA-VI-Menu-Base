@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include "stats_api.hpp"
+#include "game_identity.hpp"
 namespace aurora {
 // Render-side API: requests and snapshots only. Never executes engine code here.
 enum class ActionKind {
@@ -17,7 +18,8 @@ enum class ActionKind {
     InfiniteAmmo,
     RefillAmmo,
     GiveWeaponSet,
-    GiveAllWeapons
+    GiveAllWeapons,
+    SetClock, PauseClock, SetWeather, ResetWeather, SetRain, TimeScale, RestoreVitals, FreezePlayer, CleanPlayer, AutoHeal, UndoTeleport, HoldWeather, HoldSpeed
 };
 struct PlayerAction {
     ActionKind kind{};
@@ -40,7 +42,8 @@ enum class VehicleKind {
     Spawn,
     Dirt,
     Door,
-    RestoreEngine
+    RestoreEngine,
+    MarkOwned, AutoRepair, MaxPerformance, DoorLock, AutoProtection
 };
 struct VehicleAction {
     VehicleKind kind{};
@@ -66,10 +69,15 @@ struct GameSnapshot {
     bool writes_enabled = false, extras_valid = false, visible = true, god_requested = false,
          never_wanted = false;
     int max_health = 0, wanted = 0, wanted_cap = -1;
+    int wanted_score = -1;
+    bool wanted_score_available = false, police_reports_available = false;
     bool wanted_cap_available = false, ragdoll_available = false, vehicle_doors_available = false,
-         vehicle_engine_restore_available = false;
+         vehicle_engine_restore_available = false, vehicle_ownership_available = false;
     std::uint32_t player_extra_mask = 0;
     bool infinite_ammo_requested = false;
+    bool clock_valid = false, auto_repair = false, auto_heal = false, vehicle_lock_available = false;
+    bool undo_teleport = false, hold_weather = false, hold_speed = false, auto_protection = false;
+    int clock_hour = 0, clock_minute = 0;
     std::uint64_t action_completed = 0, action_failed = 0;
     const char* action_status = "no action";
     bool vehicle_controls = false, vehicle_valid = false, spawn_available = false, spawn_busy = false;
@@ -82,6 +90,7 @@ struct GameSnapshot {
 class GamePort {
   public:
     virtual ~GamePort() = default;
+    virtual GameIdentity identity() const noexcept { return {}; }
     virtual GameSnapshot snapshot() const noexcept = 0;
     virtual StatsSnapshot stats_snapshot() const noexcept {
         return {};
@@ -97,4 +106,20 @@ class GamePort {
         return false;
     }
 };
+// Readiness, not a promise that a particular action will succeed. No native calls.
+inline bool supports(const GamePort* game, std::string_view key) noexcept {
+    if (key == "ui" || key == "g_imgui" || key == "g_draw" || key == "menu" || key == "scheduler" || key == "config") return true;
+    if (!game) return false;
+    if (key == "g_natives") return game->identity().target != GameTarget::Unknown;
+    const auto s = game->snapshot();
+    if (key == "player.read" || key == "player.health") return s.player_valid;
+    if (key == "player.write") return s.writes_enabled;
+    if (key == "vehicle.read") return s.vehicle_valid;
+    if (key == "vehicle.write") return s.vehicle_controls && s.vehicle_valid;
+    if (key == "vehicle.spawn") return s.spawn_available && !s.spawn_busy;
+    if (key == "vehicle.ownership") return s.vehicle_ownership_available && s.vehicle_valid;
+    if (key == "world.clock") return s.clock_valid;
+    if (key == "stats.editor") return game->stats_snapshot().available;
+    return false;
+}
 } // namespace aurora

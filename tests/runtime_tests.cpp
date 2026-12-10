@@ -10,7 +10,11 @@ struct Port:UiPort{bool clicked=true;int calls=0;void text(const char*)override{
 struct MockGame final:GamePort {
     GameSnapshot value{"simulation tick ready (calls)",12,true,false,0};
     bool pending=false;
-    int actions=0;
+    int actions=0, ownership_requests=0;
+    bool request_vehicle_action(VehicleAction a) noexcept override {
+        if (!value.vehicle_valid || !value.vehicle_ownership_available || a.kind != VehicleKind::MarkOwned) return false;
+        ++ownership_requests; return true;
+    }
     bool request_player_action(PlayerAction a) noexcept override{if(!value.writes_enabled)return false;++actions;return a.kind!=ActionKind::Teleport||a.x==10;}
     GameSnapshot snapshot() const noexcept override{return value;}
     bool request_mission_hash() noexcept override{if(pending||!value.calls_enabled)return false;pending=true;return true;}
@@ -29,6 +33,9 @@ script.on_unload(function() logger.info('unload passed') end))");
     mock.value.player_valid=true;mock.value.writes_enabled=true;mock.value.extras_valid=true;mock.value.max_health=200;mock.value.wanted=3;
     put("player_api.lua",R"(local p=game.player();assert(p and p.writes_enabled and p.max_health==200 and p.wanted==3);assert(game.heal());assert(game.set_god_mode(true));assert(game.set_visible(false));assert(game.clear_wanted());assert(game.set_never_wanted(true));assert(game.teleport(10,20,30));assert(not game.teleport(99999,0,0));local status,done,failed=game.action_status();assert(status and done==0 and failed==0))");
     require(connected.load("player_api.lua")&&mock.actions==6,"typed Lua actions");
+    mock.value.vehicle_valid=true;mock.value.vehicle_ownership_available=true;
+    put("ownership.lua",R"(assert(game.vehicle().ownership_available);assert(game.vehicle_take_ownership()))");
+    require(connected.load("ownership.lua")&&mock.ownership_requests==1,"Lua ownership queue");
     put("notifications.lua", R"(assert(notifications.push('test toast', 'warning')); assert(not ui.notify('test toast', 'warning')); ui.on_draw(function() assert(ui.notify('draw toast', 'success')) end))");
     require(s.load("notifications.lua"), "Lua notification API");
     s.draw("notifications.lua", port);

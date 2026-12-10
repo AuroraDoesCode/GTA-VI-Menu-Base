@@ -1,0 +1,26 @@
+{
+  "sdk_2016_wrappers": 5180,
+  "sdk_2016_namespaces": 42,
+  "three_edition_exact_name_overlap": 1110,
+  "three_edition_unique_type_shape_overlap": 252,
+  "editions": {
+    "legacy": {
+      "entries": 6568,
+      "unique_names": 6568,
+      "name_overlap_with_2016": 2090,
+      "unique_type_shape_match_with_2016": 1332
+    },
+    "enhanced": {
+      "entries": 6720,
+      "unique_names": 6720,
+      "name_overlap_with_2016": 1880,
+      "unique_type_shape_match_with_2016": 1225
+    },
+    "vi": {
+      "entries": 6844,
+      "unique_names": 6843,
+      "name_overlap_with_2016": 635,
+      "unique_type_shape_match_with_2016": 128
+    }
+  }
+}

@@ -63,7 +63,10 @@ inline constexpr std::array vehicle_anchors{
 inline constexpr std::array vehicle_extra_anchors{
     Anchor{"SET_VEHICLE_DOOR_OPEN", 0x5B98DBEDAAF31C6DULL, 0x04A92E20},
     Anchor{"SET_VEHICLE_DOOR_SHUT", 0xE02F15F695C3DB46ULL, 0x04A92E90},
-    Anchor{"SET_VEHICLE_ENGINE_HEALTH", 0x74B9AB107423A466ULL, 0x04A93100}};
+    Anchor{"SET_VEHICLE_ENGINE_HEALTH", 0x74B9AB107423A466ULL, 0x04A93100},
+    Anchor{"SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", 0x12C6863A44A5C057ULL, 0x04A935A0},
+    Anchor{"SET_VEHICLE_IS_STOLEN", 0x200DA36593CD037EULL, 0x04A93AF0},
+    Anchor{"SET_VEHICLE_DOORS_LOCKED", 0xF8A2AA2669087595ULL, 0x04A92FE0}};
 inline constexpr std::size_t vehicle_modifier_count = VForwardVector;
 inline constexpr Hash vh(VIndex i) noexcept {
     return vehicle_anchors[i].hash;
@@ -93,7 +96,12 @@ inline bool valid_vehicle_action(VehicleAction a) noexcept {
     case VehicleKind::Handbrake:
     case VehicleKind::CloseDoors:
         return true;
+    case VehicleKind::AutoRepair:
+    case VehicleKind::MaxPerformance:
     case VehicleKind::RestoreEngine:
+    case VehicleKind::MarkOwned:
+    case VehicleKind::DoorLock:
+    case VehicleKind::AutoProtection:
         return true;
     case VehicleKind::Dirt:
         return a.value >= 0 && a.value <= 1;
@@ -153,6 +161,12 @@ inline bool modify_vehicle(Invoker& inv, Guid v, VehicleAction a) noexcept {
         return bool(inv.invoke<void>(vh(VWash), v, a.value));
     case VehicleKind::RestoreEngine:
         return bool(inv.invoke<void>(vehicle_extra_anchors[2].hash, v, 1000.f));
+    case VehicleKind::MarkOwned:
+        // These flags do not register a vehicle in a garage or prove sale eligibility.
+        return bool(inv.invoke<void>(vehicle_extra_anchors[3].hash, v, true)) &&
+               bool(inv.invoke<void>(vehicle_extra_anchors[4].hash, v, false));
+    case VehicleKind::DoorLock:
+        return bool(inv.invoke<void>(vehicle_extra_anchors[5].hash, v, a.on ? 2 : 1));
     case VehicleKind::Door:
         return a.on ? bool(inv.invoke<void>(vehicle_extra_anchors[0].hash, v, static_cast<int>(a.value),
                                             false, false))
@@ -172,6 +186,11 @@ inline bool modify_vehicle(Invoker& inv, Guid v, VehicleAction a) noexcept {
         return bool(inv.invoke<void>(player_anchors[2].hash, v, a.on)) &&
                bool(inv.invoke<void>(vh(VStrong), v, a.on)) && bool(inv.invoke<void>(vh(VTyres), v, !a.on)) &&
                bool(inv.invoke<void>(vh(VDamage), v, !a.on));
+    case VehicleKind::MaxPerformance:
+        return modify_vehicle(inv, v, {VehicleKind::Repair}) &&
+               modify_vehicle(inv, v, {VehicleKind::Power, false, 5.f}) &&
+               modify_vehicle(inv, v, {VehicleKind::TopSpeed, false, 40.f}) &&
+               modify_vehicle(inv, v, {VehicleKind::Protection, true});
     case VehicleKind::Power:
         return bool(inv.invoke<void>(vh(VPower), v, a.value));
     case VehicleKind::TopSpeed:
@@ -185,6 +204,22 @@ inline bool modify_vehicle(Invoker& inv, Guid v, VehicleAction a) noexcept {
     default:
         return false;
     }
+}
+// Called once at terminal async creation, before ground placement or seating.
+// A valid spawn remains usable if an optional ownership handler is unavailable.
+enum class SpawnClaim { Invalid, Skipped, Sent, Failed };
+inline SpawnClaim claim_spawn(Invoker& inv, Guid v, std::uint64_t model, bool allow) noexcept {
+    if (!valid_ped(v) || !model)
+        return SpawnClaim::Invalid;
+    auto exists = inv.invoke<bool>(vh(VExists), v);
+    if (!exists || !exists.value)
+        return SpawnClaim::Invalid;
+    auto actual = inv.invoke<std::uint64_t>(anchors[7].hash, v);
+    if (!actual || actual.value != model)
+        return SpawnClaim::Invalid;
+    if (!allow)
+        return SpawnClaim::Skipped;
+    return modify_vehicle(inv, v, {VehicleKind::MarkOwned}) ? SpawnClaim::Sent : SpawnClaim::Failed;
 }
 // After creation, validate the full entity identity and model again on each
 // attempt. Unfreeze once; do not repeatedly change position or force velocity.

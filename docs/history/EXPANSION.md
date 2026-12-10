@@ -1,0 +1,9 @@
+# 0.5.1 expansion preview
+
+This source update introduces automatic healing, blood/wetness cleanup, current-vehicle door locks, automatic protection, session undo teleport, a persistent saved location, persistent favourites, last-spawn shortcut, opt-in maintained weather/time scale, persistent appearance and HUD preferences, speedometer, closed-menu notifications and trusted-script autoload. See [Lua API](../sdk/LUA_API.md) and [Features](../guides/FEATURES.md).
+
+New handlers are individually matched against the supported build before dispatch. UI requests use the existing script-callback queue; no new gameplay actions are executed from the renderer. Auto protection may leave flags applied when exiting the vehicle; explicitly disable it first. World holds are rate-limited refreshes, not per-frame guarantees, and disabling does not reconstruct the exact former world state. Undo teleport uses the previous position after the setter returned; it does not prove the first teleport succeeded. No collision checking has been added.
+
+Not implemented in this revision: verified stamina/armour/wanted setters and regional heat clearing; seat shuffle, movement multipliers, cosmetics, noclip, animations; individual weapon grant/removal, unlimited reserve ammo, damage multiplier, components; collision-aware spawns, entity deletion, window setters, sound and full tuning workshop; per-frame traffic/pedestrian density, NPC spawning/bodyguards, free camera, waypoint lookup; multiple named persistent bookmarks; arbitrary menu scale/position and remappable hotkey. These need verified signatures or further host/lifecycle integration. Existing feature behaviour remains unchanged except where noted.
+
+Portable tests cover input validation, native argument packing, preferences serialization, existing regressions and Lua bindings. Live engine effects, Windows compilation, rendering and HUD input transparency remain unverified.

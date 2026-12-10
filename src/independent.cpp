@@ -5,8 +5,13 @@
 #include "queue_selection.hpp"
 #include "backbuffer_evidence.hpp"
 #include "composition_layout.hpp"
+#include "notification_layout.hpp"
 #include "wheel_input.hpp"
 #include "startup_config.hpp"
+#include "host_profile.hpp"
+#ifdef AURORA_UNIVERSAL_DLL
+#include "games/universal_bridge.hpp"
+#endif
 #include <MinHook.h>
 #include <imgui_impl_win32.h>
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
@@ -34,13 +39,23 @@ std::atomic<HWND> game_window{nullptr};
 std::atomic<unsigned> phase{
     0}; // 0 loading, 1 waiting, 2 hooks ready, 3 capture, 4 attached, 5 rendered, 6 failed, 7 stopped
 std::atomic_bool log_first_present{false}, log_capture{false}, log_ambiguous{false}, log_missing{false};
+aurora::host_profile::Profile current_profile() noexcept {
+    return aurora::host_profile::profile(aurora::game_bridge().identity().target);
+}
+std::wstring process_filename() {
+    std::wstring path(32768, L'\0');
+    const auto n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (!n || n >= path.size()) return {};
+    path.resize(n);
+    return std::filesystem::path(path).filename().wstring();
+}
 std::filesystem::path root() {
     std::wstring p(32768, L'\0');
     auto n = GetModuleFileNameW(self, p.data(), static_cast<DWORD>(p.size()));
     if (!n || n >= p.size())
         throw std::runtime_error("DLL path unavailable");
     p.resize(n);
-    return std::filesystem::path(p).parent_path() / L"AuroraVI";
+    return std::filesystem::path(p).parent_path() / current_profile().directory;
 }
 SRWLOCK log_lock = SRWLOCK_INIT;
 struct Exclusive {
@@ -126,12 +141,34 @@ BOOL CALLBACK find_window(HWND h, LPARAM param) {
     DWORD_PTR result{};
     if (SendMessageTimeoutW(h, WM_GETTEXT, 256, reinterpret_cast<LPARAM>(title),
                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &result) &&
-        result && aurora::startup_config::matches_game_title(title)) {
+        result && aurora::host_profile::matches_window(current_profile().target, title)) {
         *reinterpret_cast<HWND*>(param) = h;
         return FALSE;
     }
     return TRUE;
 }
+#ifdef AURORA_UNIVERSAL_DLL
+struct HostDetection {
+    std::wstring_view exe;
+    HWND window{};
+    aurora::GameTarget target = aurora::GameTarget::Unknown;
+};
+BOOL CALLBACK detect_window(HWND h, LPARAM param) {
+    DWORD pid{};
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(h) || IsIconic(h)) return TRUE;
+    wchar_t title[256]{};
+    DWORD_PTR result{};
+    if (!SendMessageTimeoutW(h, WM_GETTEXT, 256, reinterpret_cast<LPARAM>(title),
+                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &result) || !result) return TRUE;
+    auto& detection = *reinterpret_cast<HostDetection*>(param);
+    auto target = aurora::host_profile::detect_host(detection.exe, title);
+    if (target == aurora::GameTarget::Unknown) return TRUE;
+    detection.window = h;
+    detection.target = target;
+    return FALSE;
+}
+#endif
 using Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 using ResetList = HRESULT(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, ID3D12CommandAllocator*,
@@ -758,14 +795,14 @@ void frame(IDXGISwapChain* base, UINT flags) noexcept {
             if (selected == Mode::Overlay)
                 s.scripts = std::make_unique<aurora::Scripts>(p / L"scripts", &aurora::game_bridge());
             s.ui = std::make_unique<aurora::Dashboard>(*s.gfx, s.scripts.get(), p / L"assets", true);
-            log("Independent dashboard ready; F7 opens AuroraVI");
+            log("Independent dashboard ready; F7 opens Aurora");
         }
         s.gfx->frame_overlay(hwnd, desc.Width, desc.Height, (GetAsyncKeyState(VK_F7) & 0x8000) != 0,
                              s.ui && s.ui->visible());
         if (selected == Mode::Label) {
             auto* draw = ImGui::GetForegroundDrawList();
             draw->AddRectFilled({24, 24}, {340, 66}, IM_COL32(16, 16, 24, 230), 4.0f);
-            draw->AddText({36, 35}, IM_COL32(174, 139, 255, 255), "AuroraVI Independent DLL");
+            draw->AddText({36, 35}, IM_COL32(174, 139, 255, 255), "Aurora Independent DLL");
         } else if (s.ui) {
             s.ui->draw();
             ImGui::GetIO().MouseDrawCursor = s.ui->visible();
@@ -1009,6 +1046,7 @@ struct CompositionWheel {
 thread_local CompositionWheel* CompositionWheel::current = nullptr;
 // Only the composition thread/window owns this pointer; cleared before teardown.
 thread_local aurora::Dx12* composition_graphics = nullptr;
+thread_local bool composition_interactive = false;
 struct CompositionInputScope {
     explicit CompositionInputScope(aurora::Dx12& gfx) {
         composition_graphics = &gfx;
@@ -1018,8 +1056,19 @@ struct CompositionInputScope {
     }
 };
 LRESULT CALLBACK composition_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (m == WM_MOUSEACTIVATE)
-        return MA_ACTIVATE;
+    // Toasts outside the dashboard are display-only. Do not activate Aurora
+    // for those points; HTTRANSPARENT is best-effort across window threads.
+    if (m == WM_NCHITTEST || m == WM_MOUSEACTIVATE) {
+        if (!composition_interactive) return m == WM_NCHITTEST ? HTTRANSPARENT : MA_NOACTIVATE;
+        POINT point{};
+        RECT client{};
+        if (GetCursorPos(&point) && ScreenToClient(h, &point) && GetClientRect(h, &client)) {
+            const auto menu = aurora::composition_layout(client.right, client.bottom);
+            if (!aurora::wheel_inside(point.x, point.y, menu.x, menu.y, menu.x + menu.w, menu.y + menu.h))
+                return m == WM_NCHITTEST ? HTTRANSPARENT : MA_NOACTIVATEANDEAT;
+        }
+        if (m == WM_MOUSEACTIVATE) return MA_ACTIVATE;
+    }
     // Use normal keyboard messages (including Unicode text, modifiers and
     // editing shortcuts). Mouse position/buttons and F7 remain polled, and
     // wheel routing stays separate to avoid delivering duplicate events.
@@ -1070,7 +1119,7 @@ struct CompositionWindow {
         if (hwnd)
             DestroyWindow(hwnd);
         if (atom)
-            UnregisterClassW(L"AuroraVI.Composition", self);
+            UnregisterClassW(current_profile().window_class, self);
     }
 };
 bool client_bounds(HWND target, RECT& bounds) noexcept {
@@ -1083,12 +1132,43 @@ bool client_bounds(HWND target, RECT& bounds) noexcept {
     bounds = {a.x, a.y, b.x, b.y};
     return b.x - a.x >= 640 && b.y - a.y >= 360;
 }
-void menu_region(HWND window, int width, int height) {
-    // Match Dashboard's fixed rectangle; no input interception outside it.
+void menu_region(HWND window, int width, int height, std::size_t notice_count = 0,
+                 bool menu_visible = false, bool speedometer = false, aurora::DrawRect script_hud = {}) {
+    // Keep the menu clip and add only the rectangles actually occupied by toasts.
     const auto layout = aurora::composition_layout(width, height);
-    HRGN region = CreateRectRgn(layout.x, layout.y, layout.x + layout.w, layout.y + layout.h);
+    HRGN region = menu_visible ? CreateRectRgn(layout.x, layout.y, layout.x + layout.w, layout.y + layout.h)
+                                : CreateRectRgn(0,0,0,0);
     if (!region)
         throw std::runtime_error("Composition window region allocation failed");
+    const auto toast = aurora::notification_layout(width, height, notice_count);
+    for (std::size_t i = 0; i < toast.count; ++i) {
+        const int top = toast.y + static_cast<int>(i) * (toast.height + toast.gap);
+        HRGN card = CreateRectRgn(toast.x - 2, top - 2, toast.x + toast.width + 2, top + toast.height + 2);
+        if (!card) {
+            DeleteObject(region);
+            throw std::runtime_error("Notification region allocation failed");
+        }
+        const int combined = CombineRgn(region, region, card, RGN_OR);
+        DeleteObject(card);
+        if (combined == ERROR) {
+            DeleteObject(region);
+            throw std::runtime_error("Notification region combination failed");
+        }
+    }
+    if (speedometer) {
+        const auto hud = aurora::speedometer_layout(width,height);
+        HRGN card = CreateRectRgn(hud.x-2,hud.y-2,hud.x+hud.w+2,hud.y+hud.h+2);
+        if (!card) { DeleteObject(region); throw std::runtime_error("Speedometer region allocation failed"); }
+        const int combined = CombineRgn(region,region,card,RGN_OR);
+        DeleteObject(card);
+        if (combined == ERROR) { DeleteObject(region); throw std::runtime_error("Speedometer region combination failed"); }
+    }
+    if(script_hud.w>0&&script_hud.h>0) {
+        HRGN hud=CreateRectRgn(script_hud.x,script_hud.y,script_hud.x+script_hud.w,script_hud.y+script_hud.h);
+        if(!hud) { DeleteObject(region); throw std::runtime_error("Script HUD region allocation failed"); }
+        const int combined=CombineRgn(region,region,hud,RGN_OR); DeleteObject(hud);
+        if(combined==ERROR) { DeleteObject(region); throw std::runtime_error("Script HUD region combination failed"); }
+    }
     if (!SetWindowRgn(window, region, TRUE)) {
         DeleteObject(region);
         throw std::runtime_error("Composition window region failed");
@@ -1105,7 +1185,7 @@ void run_composition(HWND target) {
     WNDCLASSW wc{};
     wc.lpfnWndProc = composition_proc;
     wc.hInstance = self;
-    wc.lpszClassName = L"AuroraVI.Composition";
+    wc.lpszClassName = current_profile().window_class;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     win.atom = RegisterClassW(&wc);
     if (!win.atom)
@@ -1119,8 +1199,8 @@ void run_composition(HWND target) {
     }
     int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
     win.hwnd =
-        CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-                        wc.lpszClassName, L"AuroraVI Composition", WS_POPUP, bounds.left, bounds.top, width,
+        CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                        wc.lpszClassName, current_profile().window_caption, WS_POPUP, bounds.left, bounds.top, width,
                         height, nullptr, nullptr, self, nullptr);
     if (!win.hwnd)
         throw std::runtime_error("Composition window creation failed");
@@ -1130,7 +1210,16 @@ void run_composition(HWND target) {
     auto p = root();
     std::filesystem::create_directories(p / L"assets");
     const auto requested = read_setting(L"game_mode.txt", "Game API", false);
-    aurora::initialise_game_bridge(requested.value.data(), log);
+    // Enhanced native execution is experimental and requires explicit offline opt-in. The Legacy handler-table
+    // probe is held to the same rule: the built-in default game mode never enables it.
+    const auto opt_in_target = current_profile().target == aurora::GameTarget::GtaVEnhanced ||
+                               current_profile().target == aurora::GameTarget::GtaVLegacy;
+    const auto enhanced_default = opt_in_target && requested.source == aurora::startup_config::Source::Default;
+    if (enhanced_default)
+        log(current_profile().target == aurora::GameTarget::GtaVLegacy
+                ? "Legacy effective game mode: off (explicit opt-in required)"
+                : "Enhanced effective game mode: off (explicit opt-in required)");
+    aurora::initialise_game_bridge(enhanced_default ? "off" : requested.value.data(), log);
     aurora::Scripts scripts(p / L"scripts", &aurora::game_bridge());
     aurora::Dashboard ui(gfx, &scripts, p / L"assets", true, &aurora::game_bridge());
     menu_region(win.hwnd, width, height);
@@ -1138,8 +1227,12 @@ void run_composition(HWND target) {
     wheel.update(bounds, width, height);
     phase.store(4);
     log("Independent DirectComposition host ready; no game graphics hooks or shared GPU resources; F7 opens "
-        "AuroraVI");
+        "Aurora");
     bool shown = false, first = false, wait_release = false;
+    std::size_t clipped_notices = 0;
+    bool clipped_menu = false, clipped_speedometer = false;
+    aurora::DrawRect clipped_script_hud{};
+    composition_interactive = false;
     while (!stopping && IsWindow(target)) {
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -1169,7 +1262,7 @@ void run_composition(HWND target) {
         if (!EqualRect(&bounds, &next)) {
             if (nw != width || nh != height) {
                 gfx.resize(static_cast<UINT>(nw), static_cast<UINT>(nh));
-                menu_region(win.hwnd, nw, nh);
+                menu_region(win.hwnd, nw, nh, clipped_notices, clipped_menu, clipped_speedometer, clipped_script_hud);
                 width = nw;
                 height = nh;
             }
@@ -1185,13 +1278,30 @@ void run_composition(HWND target) {
         gfx.frame_overlay(target, static_cast<UINT>(width), static_cast<UINT>(height), down && !wait_release,
                           false, delta.x, delta.y);
         ui.draw();
-        if (ui.visible()) {
+        const bool interactive = ui.visible();
+        if (interactive != composition_interactive) {
+            composition_interactive = interactive;
+            auto ex = GetWindowLongPtrW(win.hwnd,GWL_EXSTYLE);
+            const auto flags = WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            SetWindowLongPtrW(win.hwnd,GWL_EXSTYLE,interactive ? ex & ~flags : ex | flags);
+            SetWindowPos(win.hwnd,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+            if (!interactive && GetForegroundWindow() == win.hwnd) SetForegroundWindow(target);
+        }
+        if (ui.drawn_notice_count() != clipped_notices || interactive != clipped_menu ||
+            ui.speedometer_drawn() != clipped_speedometer || ui.script_hud_bounds() != clipped_script_hud) {
+            clipped_notices = ui.drawn_notice_count();
+            clipped_menu = interactive;
+            clipped_speedometer = ui.speedometer_drawn();
+            clipped_script_hud = ui.script_hud_bounds();
+            menu_region(win.hwnd, width, height, clipped_notices, clipped_menu, clipped_speedometer, clipped_script_hud);
+        }
+        if (interactive) wheel.enable(); else wheel.disable();
+        if (interactive || clipped_notices || clipped_speedometer || (clipped_script_hud.w>0&&clipped_script_hud.h>0)) {
             if (!shown) {
                 if (!SetWindowPos(win.hwnd, HWND_TOPMOST, bounds.left, bounds.top, width, height,
                                   SWP_NOACTIVATE | SWP_SHOWWINDOW))
                     throw std::runtime_error("Composition window show failed");
                 shown = true;
-                wheel.enable();
             }
             gfx.render();
             if (!first) {
@@ -1210,6 +1320,7 @@ void run_composition(HWND target) {
         Sleep(16);
     }
     wheel.disable();
+    composition_interactive = false;
     if (shown)
         hide_composition(win.hwnd, target);
     aurora::stop_game_bridge();
@@ -1224,8 +1335,33 @@ DWORD WINAPI startup(void*) noexcept {
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                                 reinterpret_cast<LPCWSTR>(&self), &pin))
             return 1;
-        log("AuroraVI 0.4.14 custom notifications; static CRT; no DXGI proxy");
+#ifdef AURORA_UNIVERSAL_DLL
+        const auto exe = process_filename();
+        if (exe.empty()) { phase.store(6); return 1; }
+        HostDetection detection{exe};
+        phase.store(1);
+        log("Universal host waiting for a matching process-owned visible game window");
+        while (!stopping && !detection.window) {
+            EnumWindows(detect_window, reinterpret_cast<LPARAM>(&detection));
+            if (!detection.window) Sleep(250);
+        }
+        if (stopping) { phase.store(7); return 0; }
+        if (!aurora::select_game_backend(detection.target)) { phase.store(6); return 1; }
+        log("Universal backend selected");
+#endif
+        log("Aurora 0.6.1 universal host; static CRT; no DXGI proxy");
+        const auto profile = current_profile();
+        if (!aurora::host_profile::matches_process(profile.target, process_filename())) {
+            log("Target process does not match this DLL; startup refused");
+            phase.store(6);
+            return 1;
+        }
         selected = read_mode();
+        // Preview builds have no game graphics hooks or native discovery modes.
+        if (profile.composition_only && selected != Mode::Composition && selected != Mode::Observe) {
+            log("Preview target supports composition or observe only; falling back to observe");
+            selected = Mode::Observe;
+        }
         if (selected != Mode::Composition) {
             std::ifstream f(root() / L"allow_inferred_queue.txt");
             std::string value;
@@ -1234,7 +1370,8 @@ DWORD WINAPI startup(void*) noexcept {
         }
         log(mode_name());
         phase.store(1);
-        log("Waiting for process-owned visible window containing Americas | (any executable name)");
+        log(aurora::game_display_name(profile.target));
+        log("Waiting for a matching process-owned visible game window");
         HWND w{};
         while (!stopping && !w) {
             EnumWindows(find_window, reinterpret_cast<LPARAM>(&w));
@@ -1246,7 +1383,7 @@ DWORD WINAPI startup(void*) noexcept {
             return 0;
         }
         game_window.store(w);
-        log("Visible Americas window confirmed by worker");
+        log("Matching game window confirmed by worker");
         if (selected == Mode::Observe) {
             phase.store(2);
             log("Observation complete; no graphics hooks installed");
@@ -1292,12 +1429,19 @@ DWORD WINAPI startup(void*) noexcept {
     }
 }
 } // namespace
+extern "C" __declspec(dllexport) unsigned WINAPI Aurora_Status() noexcept {
+    return phase.load();
+}
+extern "C" __declspec(dllexport) void WINAPI Aurora_Stop() noexcept {
+    stopping.store(true);
+    aurora::stop_game_bridge();
+}
 extern "C" __declspec(dllexport) unsigned WINAPI AuroraVI_Status() noexcept {
     return phase.load();
 }
 extern "C" __declspec(dllexport) void WINAPI AuroraVI_Stop() noexcept {
-    aurora::stop_game_bridge();
     stopping.store(true);
+    aurora::stop_game_bridge();
 }
 // Static CRT requires thread notifications. Never wait for the worker in DllMain.
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {

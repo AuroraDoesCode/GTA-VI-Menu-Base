@@ -23,6 +23,7 @@ class VehicleSpawn {
     Guid ped_{}, spawned_{};
     bool seat_ = false, warned_ = false, ground_ = true;
     unsigned ground_attempts_ = 0;
+    SpawnClaim claim_ = SpawnClaim::Skipped;
     alignas(16) std::uint64_t holder_[4]{};
     static bool rd(std::uint64_t p, void* out, std::size_t n) noexcept {
         SIZE_T got = 0;
@@ -159,6 +160,7 @@ class VehicleSpawn {
         warned_ = false;
         ground_ = true;
         ground_attempts_ = 0;
+        claim_ = SpawnClaim::Skipped;
         std::memset(holder_, 0, sizeof(holder_));
     }
 
@@ -168,6 +170,7 @@ class VehicleSpawn {
         ResultState state;
         const char* message;
         std::uint64_t model = 0;
+        SpawnClaim claim = SpawnClaim::Skipped;
     };
     bool configure(std::uintptr_t base, std::size_t size) noexcept {
         image_ = base;
@@ -200,7 +203,7 @@ class VehicleSpawn {
         stage_ = Stage::Streaming;
         return {ResultState::Waiting, "requesting vehicle model"};
     }
-    Update tick(Invoker& inv, Guid ped, const GameSnapshot& s, std::uint64_t now) noexcept {
+    Update tick(Invoker& inv, Guid ped, const GameSnapshot& s, std::uint64_t now, bool ownership_available) noexcept {
         if (stage_ == Stage::Idle)
             return {ResultState::Idle, "idle"};
         if (stage_ == Stage::Blocked)
@@ -210,6 +213,7 @@ class VehicleSpawn {
         if (stage_ == Stage::Settling) {
             auto model = model_;
             auto v = spawned_;
+            const auto claim = claim_;
             if (!same(ped, ped_) || s.health <= 0 || now - started_ > 2000) {
                 clear();
                 return {ResultState::Failed,
@@ -228,7 +232,7 @@ class VehicleSpawn {
                 return {ResultState::Success,
                         "vehicle spawned; ground placement not confirmed after four attempts; no automatic "
                         "seating",
-                        model};
+                        model, claim};
             }
             bool seat = seat_ && !s.in_vehicle;
             bool seated = seat && bool(inv.invoke<void>(vh(VSeat), ped, v, -1));
@@ -237,7 +241,7 @@ class VehicleSpawn {
                     seat ? (seated ? "vehicle spawned; ground placement accepted; seat request sent"
                                    : "vehicle spawned; ground placement accepted; seat request failed")
                          : "vehicle spawned; ground placement accepted",
-                    model};
+                    model, claim};
         }
         auto script = current();
         if (!same_script(script, owner_)) {
@@ -307,22 +311,22 @@ class VehicleSpawn {
             stage_ = Stage::Blocked;
             return {ResultState::Blocked, "terminal task unpin fault; restart game"};
         }
-        bool valid = false;
-        if (!words[4] && valid_ped(v)) {
-            auto exists = inv.invoke<bool>(vh(VExists), v);
-            auto actual = inv.invoke<std::uint64_t>(anchors[7].hash, v);
-            valid = exists && exists.value && actual && actual.value == model;
-        }
+        // The task result is verified before touching ownership. Do not claim a
+        // vehicle if the player changed or died while its async task was pending.
+        const auto claim = words[4] ? SpawnClaim::Invalid : claim_spawn(
+            inv, v, model, ownership_available && same(ped, ped_) && s.health > 0);
+        const bool valid = claim != SpawnClaim::Invalid;
         if (valid && ground_) {
             if (!inv.invoke<void>(vh(VRelease), model)) {
                 clear();
                 return {ResultState::Failed, "vehicle spawned; model release failed; no ground placement"};
             }
             spawned_ = v;
+            claim_ = claim;
             started_ = now;
             ground_attempts_ = 0;
             stage_ = Stage::Settling;
-            return {ResultState::Waiting, "vehicle spawned; model verified; settling onto ground", model};
+            return {ResultState::Waiting, "vehicle spawned; model verified; settling onto ground", model, claim};
         }
         bool seated = false;
         if (valid && seat)
@@ -335,7 +339,7 @@ class VehicleSpawn {
                 seat
                     ? (seated ? "vehicle spawned; seat request sent" : "vehicle spawned; seat request failed")
                     : "vehicle spawned; model verified",
-                model};
+                model, claim};
     }
 };
 } // namespace aurora::native

@@ -1,4 +1,11 @@
 #include "scripts.hpp"
+#include "script_storage.hpp"
+#include "script_menu.hpp"
+#include "script_reference.hpp"
+#include "native_dictionary_lua.hpp"
+#include "native_views.hpp"
+#include <charconv>
+#include <limits>
 #include "natives/vehicle_actions.hpp"
 extern "C" {
 #include <lua.h>
@@ -57,16 +64,32 @@ struct Scripts::Instance {
         lua_State* thread;
         int ref;
         Clock::time_point due;
+        lua_Integer id;
+        bool cancelled = false;
     };
     Scripts& owner;
     std::filesystem::path file;
     std::string name;
     Memory memory;
+    script_storage::Values config_values;
+    bool config_loaded = false;
     lua_State* L = nullptr;
     std::vector<Task> tasks;
-    int draw_ref = LUA_NOREF, unload_ref = LUA_NOREF;
+    int draw_ref = LUA_NOREF, menu_ref = LUA_NOREF, unload_ref = LUA_NOREF;
+    int window_ref = LUA_NOREF, hud_ref = LUA_NOREF;
+    std::string window_title;
+    float window_width = 400, window_height = 300;
+    bool window_visible = true;
+    DrawPort* draw_port = nullptr;
+    int hud_calls = 0, scope_depth = 0;
+    bool table_scope_stack[8]{};
     UiPort* port = nullptr;
-    bool loading = true;
+    bool loading = true, unloading = false;
+    lua_Integer next_task_id = 1;
+    enum Event { Ready, Unready, PlayerChanged, VehicleEntered, VehicleExited, WantedChanged, Tick, EventCount };
+    const char* event_names[EventCount] = {"ready", "unready", "player_changed", "vehicle_entered", "vehicle_exited", "wanted_changed", "tick"};
+    int event_refs[EventCount] = {LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF, LUA_NOREF};
+    GameSnapshot previous{};
     int ui_calls = 0;
     explicit Instance(Scripts& host, std::filesystem::path path)
         : owner(host), file(std::move(path)), name(utf8(file.filename())) {
@@ -89,6 +112,79 @@ struct Scripts::Instance {
     static Instance& self(lua_State* s) {
         return *static_cast<Instance*>(lua_touserdata(s, lua_upvalueindex(1)));
     }
+    // Module chunks are text-only, bounded, and restricted to scripts/modules.
+    static int module_chunk(lua_State* s) {
+        std::size_t size{};
+        const char* name = luaL_checklstring(s, 1, &size);
+        try {
+            auto path = script_storage::module_path(self(s).owner.directory_, std::string(name, size));
+            auto source = script_storage::read_bounded(path, 256 * 1024);
+            if (luaL_loadbufferx(s, source.data(), source.size(), name, "t") == LUA_OK) return 1;
+        } catch (const std::exception& e) { lua_pushstring(s, e.what()); }
+        return lua_error(s);
+    }
+    void ensure_config() {
+        if (config_loaded) return;
+        config_values = script_storage::load(script_storage::config_path(owner.directory_, name));
+        config_loaded = true;
+    }
+    static int config_get(lua_State* s) {
+        std::size_t len{};
+        const char* key = luaL_checklstring(s, 1, &len);
+        auto& i = self(s);
+        try {
+            std::string k(key, len);
+            if (!script_storage::identifier(k)) throw std::runtime_error("invalid config key");
+            i.ensure_config();
+            auto it = i.config_values.find(k);
+            if (it == i.config_values.end()) { lua_settop(s, 2); return 1; }
+            const auto& v = it->second;
+            if (v[0] == 's') { lua_pushlstring(s, v.data()+1, v.size()-1); return 1; }
+            if (v == "b0" || v == "b1") { lua_pushboolean(s, v[1]=='1'); return 1; }
+            if (v[0] == 'i') {
+                lua_Integer n{}; auto r=std::from_chars(v.data()+1,v.data()+v.size(),n);
+                if(r.ec==std::errc{} && r.ptr==v.data()+v.size()) {lua_pushinteger(s,n);return 1;}
+            }
+            if (v[0] == 'n') {
+                double n{}; auto r=std::from_chars(v.data()+1,v.data()+v.size(),n);
+                if(r.ec==std::errc{} && r.ptr==v.data()+v.size() && std::isfinite(n)) {lua_pushnumber(s,n);return 1;}
+            }
+            throw std::runtime_error("invalid stored value");
+        } catch(const std::exception& e) {lua_pushstring(s,e.what());}
+        return lua_error(s);
+    }
+    static int config_set(lua_State* s) {
+        std::size_t len{}; const char* key=luaL_checklstring(s,1,&len);
+        auto& i=self(s);
+        try {
+            std::string k(key,len), v;
+            if (!script_storage::identifier(k)) throw std::runtime_error("invalid config key");
+            i.ensure_config();
+            switch(lua_type(s,2)) {
+                case LUA_TNIL: i.config_values.erase(k); lua_pushboolean(s,true); return 1;
+                case LUA_TBOOLEAN: v=lua_toboolean(s,2)?"b1":"b0"; break;
+                case LUA_TSTRING: {std::size_t n{}; const char* p=lua_tolstring(s,2,&n); if(n>1024)throw std::runtime_error("config string too long");v="s";v.append(p,n);break;}
+                case LUA_TNUMBER: {
+                    char buf[128]; std::to_chars_result r;
+                    if(lua_isinteger(s,2)) {v="i";r=std::to_chars(buf,buf+sizeof(buf),lua_tointeger(s,2));}
+                    else {auto n=lua_tonumber(s,2);if(!std::isfinite(n))throw std::runtime_error("nonfinite config value");v="n";r=std::to_chars(buf,buf+sizeof(buf),n,std::chars_format::general,std::numeric_limits<double>::max_digits10);}
+                    if(r.ec!=std::errc{})throw std::runtime_error("config number conversion failed");v.append(buf,r.ptr);break;
+                }
+                default: throw std::runtime_error("config supports scalar values only");
+            }
+            if(i.config_values.size()>=128&&!i.config_values.contains(k))throw std::runtime_error("config key limit reached");
+            i.config_values[k]=v;lua_pushboolean(s,true);return 1;
+        } catch(const std::exception& e) {lua_pushstring(s,e.what());}
+        return lua_error(s);
+    }
+    static int config_save(lua_State* s) {
+        auto& i=self(s);
+        try {i.ensure_config();script_storage::save(script_storage::config_path(i.owner.directory_,i.name),i.config_values);lua_pushboolean(s,true);return 1;}
+        catch(const std::exception& e){lua_pushnil(s);lua_pushstring(s,e.what());return 2;}
+    }
+    static int monotonic_ms(lua_State* s) {
+        lua_pushinteger(s,std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());return 1;
+    }
     static int log_info(lua_State* s) {
         const char* msg = luaL_checkstring(s, 1);
         self(s).note(std::string(msg, std::min<std::size_t>(std::strlen(msg), 1024)));
@@ -109,16 +205,62 @@ struct Scripts::Instance {
     static int spawn(lua_State* s) {
         auto& i = self(s);
         luaL_checktype(s, 1, LUA_TFUNCTION);
-        if (!i.loading)
-            return luaL_error(s, "spawn is only allowed while loading a script");
+        if (i.unloading)
+            return luaL_error(s, "cannot spawn a task during unload");
         if (i.tasks.size() >= MaxTasks)
             return luaL_error(s, "task limit reached");
         lua_State* t = lua_newthread(s);
         int ref = luaL_ref(s, LUA_REGISTRYINDEX);
         lua_pushvalue(s, 1);
         lua_xmove(s, t, 1);
-        i.tasks.push_back({t, ref, Clock::now()});
-        return 0;
+        const auto id = i.next_task_id++;
+        i.tasks.push_back({t, ref, Clock::now(), id});
+        lua_pushinteger(s, id);
+        return 1;
+    }
+    static int cancel(lua_State* s) {
+        auto& i = self(s);
+        const auto id = luaL_checkinteger(s, 1);
+        for (auto& task : i.tasks) {
+            if (task.id == id && !task.cancelled) {
+                task.cancelled = true;
+                lua_pushboolean(s, true);
+                return 1;
+            }
+        }
+        lua_pushboolean(s, false);
+        return 1;
+    }
+    std::size_t task_count() const {
+        return std::count_if(tasks.begin(), tasks.end(), [](const Task& task) { return !task.cancelled; });
+    }
+    static int count_tasks(lua_State* s) {
+        lua_pushinteger(s, static_cast<lua_Integer>(self(s).task_count()));
+        return 1;
+    }
+    static int script_info(lua_State* s) {
+        auto& i = self(s);
+        lua_createtable(s, 0, 4);
+        lua_pushstring(s, i.name.c_str()); lua_setfield(s, -2, "name");
+        lua_pushliteral(s, "0.6.1"); lua_setfield(s, -2, "api_version");
+        lua_pushinteger(s, static_cast<lua_Integer>(i.memory.used)); lua_setfield(s, -2, "memory_bytes");
+        lua_pushinteger(s, static_cast<lua_Integer>(i.task_count())); lua_setfield(s, -2, "tasks");
+        return 1;
+    }
+    static int on_event(lua_State* s) {
+        auto& i = self(s);
+        const char* name = luaL_checkstring(s, 1);
+        if (!i.loading) return luaL_error(s, "events must be registered at load time");
+        luaL_checktype(s, 2, LUA_TFUNCTION);
+        for (int j = 0; j < EventCount; ++j) {
+            if (std::strcmp(name, i.event_names[j]) != 0) continue;
+            auto& ref = i.event_refs[j];
+            if (ref != LUA_NOREF) luaL_unref(s, LUA_REGISTRYINDEX, ref);
+            lua_pushvalue(s, 2);
+            ref = luaL_ref(s, LUA_REGISTRYINDEX);
+            return 0;
+        }
+        return luaL_error(s, "unknown event name");
     }
     static int wait(lua_State* s) {
         lua_Integer ms = luaL_optinteger(s, 1, 0);
@@ -149,7 +291,7 @@ struct Scripts::Instance {
     static UiPort& ui(lua_State* s) {
         auto& i = self(s);
         if (!i.port)
-            luaL_error(s, "UI calls are only valid inside ui.on_draw");
+            luaL_error(s, "UI calls are only valid inside g_imgui draw callbacks");
         if (++i.ui_calls > 128)
             luaL_error(s, "UI widget limit reached");
         return *i.port;
@@ -180,6 +322,40 @@ struct Scripts::Instance {
         lua_pushnumber(s, ui(s).slider(t, std::clamp(v, lo, hi), lo, hi));
         return 1;
     }
+    static int menu_heading(lua_State* s) {
+        const char* value = luaL_checkstring(s, 1);
+        ui(s).heading(value);
+        return 0;
+    }
+    static int separator(lua_State* s) { ui(s).separator(); return 0; }
+    static int same_line(lua_State* s) { ui(s).same_line(); return 0; }
+    static int input_text(lua_State* s) {
+        const char* label = luaL_checkstring(s, 1);
+        std::size_t size = 0;
+        const char* value = luaL_checklstring(s, 2, &size);
+        if (size > 1023 || std::memchr(value, 0, size)) return luaL_error(s, "text must contain at most 1023 bytes and no NUL");
+        char buffer[1024]{};
+        std::memcpy(buffer, value, size);
+        ui(s).input_text(label, buffer, sizeof(buffer));
+        buffer[sizeof(buffer) - 1] = 0;
+        lua_pushstring(s, buffer);
+        return 1;
+    }
+    static int input_int(lua_State* s) {
+        const char* label = luaL_checkstring(s, 1);
+        auto value = luaL_checkinteger(s, 2), lo = luaL_checkinteger(s, 3), hi = luaL_checkinteger(s, 4);
+        if (lo > hi || lo < -1000000000LL || hi > 1000000000LL) return luaL_error(s, "invalid integer range");
+        auto result = ui(s).input_int(label, static_cast<int>(std::clamp(value, lo, hi)), static_cast<int>(lo), static_cast<int>(hi));
+        lua_pushinteger(s, std::clamp<lua_Integer>(result, lo, hi));
+        return 1;
+    }
+    static int progress(lua_State* s) {
+        const double fraction = luaL_checknumber(s, 1);
+        const char* label = luaL_optstring(s, 2, "");
+        if (!std::isfinite(fraction)) return luaL_error(s, "invalid progress value");
+        ui(s).progress(static_cast<float>(std::clamp(fraction, 0., 1.)), label);
+        return 0;
+    }
     static int image(lua_State* s) {
         const char* path = luaL_checkstring(s, 1);
         float w = static_cast<float>(luaL_checknumber(s, 2)), h = static_cast<float>(luaL_checknumber(s, 3));
@@ -188,6 +364,122 @@ struct Scripts::Instance {
         lua_pushboolean(s, ui(s).image(path, w, h));
         return 1;
     }
+    static float number(lua_State* s, int arg, float lo=-32768.f, float hi=32768.f) {
+        const double n=luaL_checknumber(s,arg);
+        if(!std::isfinite(n)||n<lo||n>hi) luaL_error(s,"number outside allowed range");
+        return static_cast<float>(n);
+    }
+    static float optional_number(lua_State* s,int arg,float fallback,float lo,float hi) {
+        return lua_isnoneornil(s,arg)?fallback:number(s,arg,lo,hi);
+    }
+    static const char* bounded_text(lua_State* s,int arg,std::size_t max=1024) {
+        std::size_t n{}; const char* t=luaL_checklstring(s,arg,&n);
+        if(n>max||std::memchr(t,0,n)) luaL_error(s,"invalid text length or NUL");
+        return t;
+    }
+    static DrawColor color(lua_State* s,int start) {
+        DrawColor c; unsigned char* channels[]={&c.r,&c.g,&c.b,&c.a};
+        for(int i=0;i<4;++i) {
+            auto v=(i==3&&lua_isnoneornil(s,start+i))?255:luaL_checkinteger(s,start+i);
+            if(v<0||v>255) luaL_error(s,"colour channels must be 0..255");
+            *channels[i]=static_cast<unsigned char>(v);
+        }
+        return c;
+    }
+    static int on_window(lua_State* s) {
+        auto& i=self(s); const char* title=bounded_text(s,1,96);
+        if(!i.loading) return luaL_error(s,"callbacks must be registered at load time");
+        if(!*title||std::strstr(title,"##")) return luaL_error(s,"invalid window title");
+        luaL_checktype(s,2,LUA_TFUNCTION);
+        auto w=optional_number(s,3,400,100,1200), h=optional_number(s,4,300,80,740);
+        i.window_title=title; i.window_width=w; i.window_height=h;
+        lua_pushvalue(s,2);
+        if(i.window_ref!=LUA_NOREF) luaL_unref(s,LUA_REGISTRYINDEX,i.window_ref);
+        i.window_ref=luaL_ref(s,LUA_REGISTRYINDEX); return 0;
+    }
+    static int window_visible_set(lua_State* s) { self(s).window_visible=lua_toboolean(s,1)!=0; return 0; }
+    static int window_visible_get(lua_State* s) { lua_pushboolean(s,self(s).window_visible); return 1; }
+    static int spacing(lua_State* s) { ui(s).spacing(); return 0; }
+    static int dummy(lua_State* s) { auto w=number(s,1,0,2048),h=number(s,2,0,2048); ui(s).dummy(w,h); return 0; }
+    static int text_colored(lua_State* s) { auto t=bounded_text(s,1); auto c=color(s,2); ui(s).text_colored(t,c); return 0; }
+    static int item_width(lua_State* s) { auto w=number(s,1,-2048,2048); ui(s).item_width(w); return 0; }
+    static int slider_int(lua_State* s) {
+        auto t=bounded_text(s,1); auto v=luaL_checkinteger(s,2),lo=luaL_checkinteger(s,3),hi=luaL_checkinteger(s,4);
+        if(lo>=hi||lo< -1000000000LL||hi>1000000000LL) return luaL_error(s,"invalid integer range");
+        lua_pushinteger(s,std::clamp<lua_Integer>(ui(s).slider_int(t,static_cast<int>(std::clamp(v,lo,hi)),static_cast<int>(lo),static_cast<int>(hi)),lo,hi)); return 1;
+    }
+    static int selectable(lua_State* s) { auto t=bounded_text(s,1); bool selected=lua_toboolean(s,2)!=0; lua_pushboolean(s,ui(s).selectable(t,selected));return 1; }
+    static int combo(lua_State* s) {
+        auto t=bounded_text(s,1); auto selected=luaL_checkinteger(s,2); luaL_checktype(s,3,LUA_TTABLE);
+        auto n=lua_rawlen(s,3); if(n<1||n>64||selected<1||selected>static_cast<lua_Integer>(n)) return luaL_error(s,"invalid combo index or size");
+        const char* values[64]{};
+        for(std::size_t j=0;j<n;++j) {lua_rawgeti(s,3,static_cast<lua_Integer>(j+1)); if(lua_type(s,-1)!=LUA_TSTRING) return luaL_error(s,"combo entries must be strings"); values[j]=bounded_text(s,-1,256); lua_pop(s,1);}
+        auto result=ui(s).combo(t,static_cast<int>(selected-1),values,static_cast<int>(n));lua_pushinteger(s,std::clamp(result,0,static_cast<int>(n)-1)+1);return 1;
+    }
+    static int color_edit3(lua_State* s) {
+        auto t=bounded_text(s,1); float values[3]={number(s,2,0,1),number(s,3,0,1),number(s,4,0,1)};
+        ui(s).color_edit3(t,values); for(float v:values)lua_pushnumber(s,std::clamp(v,0.f,1.f));return 3;
+    }
+    // Callback-scoped containers: close the native scope BEFORE propagating Lua errors.
+    static int child(lua_State* s) {
+        auto& i=self(s); auto label=bounded_text(s,1,128); auto w=number(s,2,0,2048), h=number(s,3,0,2048);
+        luaL_checktype(s,4,LUA_TFUNCTION); auto& p=ui(s);
+        if(i.scope_depth>=8||!lua_checkstack(s,1)) return luaL_error(s,"container nesting limit reached");
+        bool visible=p.begin_child(label,w,h); int status=LUA_OK;
+        if(visible) { i.table_scope_stack[i.scope_depth++]=false; lua_pushvalue(s,4); status=lua_pcall(s,0,0,0); --i.scope_depth; }
+        p.end_child(); if(status!=LUA_OK) return lua_error(s); lua_pushboolean(s,visible); return 1;
+    }
+    static int table_scope(lua_State* s) {
+        auto& i=self(s); auto label=bounded_text(s,1,128); auto cols=luaL_checkinteger(s,2);
+        luaL_checktype(s,3,LUA_TFUNCTION); auto& p=ui(s);
+        if(cols<1||cols>8||i.scope_depth>=8||!lua_checkstack(s,1)) return luaL_error(s,"invalid table size or nesting");
+        bool visible=p.begin_table(label,static_cast<int>(cols)); int status=LUA_OK;
+        if(visible) { i.table_scope_stack[i.scope_depth++]=true; lua_pushvalue(s,3); status=lua_pcall(s,0,0,0); --i.scope_depth; p.end_table(); }
+        if(status!=LUA_OK) return lua_error(s); lua_pushboolean(s,visible); return 1;
+    }
+    static int table_next(lua_State* s) {
+        auto& i=self(s); if(!i.scope_depth||!i.table_scope_stack[i.scope_depth-1]) return luaL_error(s,"table_next_column requires a table callback");
+        lua_pushboolean(s,ui(s).table_next_column()); return 1;
+    }
+    static int on_hud(lua_State* s) { return register_cb(s,self(s).hud_ref); }
+    static DrawPort& hud(lua_State* s) {
+        auto& i=self(s); if(!i.draw_port) luaL_error(s,"g_draw calls require g_draw.on_draw");
+        if(++i.hud_calls>128) luaL_error(s,"HUD draw limit reached"); return *i.draw_port;
+    }
+    template<bool Filled> static int draw_rect(lua_State* s) {
+        auto x=number(s,1),y=number(s,2),w=number(s,3,0,8192),h=number(s,4,0,8192); auto c=color(s,5);
+        auto rounding=optional_number(s,9,0,0,256),thick=optional_number(s,10,1,0.5f,32);
+        hud(s).rect(x,y,w,h,c,rounding,thick,Filled); return 0;
+    }
+    static int draw_gradient(lua_State* s) {
+        auto x=number(s,1),y=number(s,2),w=number(s,3,0,8192),h=number(s,4,0,8192);
+        // Four RGBA tuples: top-left, top-right, bottom-right, bottom-left.
+        auto tl=color(s,5),tr=color(s,9),br=color(s,13),bl=color(s,17);
+        hud(s).gradient(x,y,w,h,tl,tr,br,bl);return 0;
+    }
+    static int draw_line(lua_State* s) {
+        auto x=number(s,1),y=number(s,2),x2=number(s,3),y2=number(s,4); auto c=color(s,5);
+        auto thick=optional_number(s,9,1,0.5f,32); hud(s).line(x,y,x2,y2,c,thick); return 0;
+    }
+    template<bool Filled> static int draw_circle(lua_State* s) {
+        auto x=number(s,1),y=number(s,2),r=number(s,3,0,4096); auto c=color(s,4);
+        auto thick=optional_number(s,8,1,0.5f,32); hud(s).circle(x,y,r,c,thick,Filled); return 0;
+    }
+    template<bool Filled> static int draw_triangle(lua_State* s) {
+        auto x=number(s,1),y=number(s,2),x2=number(s,3),y2=number(s,4),x3=number(s,5),y3=number(s,6); auto c=color(s,7);
+        auto thick=optional_number(s,11,1,0.5f,32); hud(s).triangle(x,y,x2,y2,x3,y3,c,thick,Filled); return 0;
+    }
+    static int draw_text(lua_State* s) {
+        auto x=number(s,1),y=number(s,2); auto t=bounded_text(s,3); auto c=color(s,4); auto size=optional_number(s,8,16,6,128);
+        hud(s).text(x,y,t,c,size); return 0;
+    }
+    static int draw_image(lua_State* s) {
+        auto path=bounded_text(s,1); auto x=number(s,2),y=number(s,3),w=number(s,4,1,1024),h=number(s,5,1,1024);
+        auto c=lua_isnoneornil(s,6)?DrawColor{255,255,255,255}:color(s,6);
+        lua_pushboolean(s,hud(s).image(path,x,y,w,h,c)); return 1;
+    }
+    static int screen_size(lua_State* s) { auto [w,h]=hud(s).screen_size(); lua_pushnumber(s,w);lua_pushnumber(s,h);return 2; }
+    static int text_size(lua_State* s) { auto t=bounded_text(s,1); auto size=optional_number(s,2,16,6,128); auto [w,h]=hud(s).text_size(t,size);lua_pushnumber(s,w);lua_pushnumber(s,h);return 2; }
     static GameSnapshot game_state(lua_State* s) noexcept {
         auto* g = self(s).owner.game_;
         return g ? g->snapshot() : GameSnapshot{};
@@ -229,6 +521,10 @@ struct Scripts::Instance {
         lua_setfield(l, -2, "wanted_cap_available");
         if (v.wanted_cap_available)
             integer("wanted_cap", v.wanted_cap);
+        if (v.wanted_score_available)
+            integer("wanted_score", v.wanted_score);
+        lua_pushboolean(l, v.police_reports_available);
+        lua_setfield(l, -2, "police_reports_available");
         lua_pushinteger(l, v.player_extra_mask);
         lua_setfield(l, -2, "player_extra_mask");
         lua_pushboolean(l, v.infinite_ammo_requested);
@@ -239,6 +535,9 @@ struct Scripts::Instance {
         lua_setfield(l, -2, "god_requested");
         lua_pushboolean(l, v.never_wanted);
         lua_setfield(l, -2, "never_wanted");
+        lua_pushboolean(l, v.auto_heal);
+        lua_setfield(l, -2, "auto_heal");
+        lua_pushboolean(l, v.undo_teleport); lua_setfield(l,-2,"undo_teleport");
         return 1;
     }
     static int submit(lua_State* l, PlayerAction a) {
@@ -249,6 +548,33 @@ struct Scripts::Instance {
     static bool checked_bool(lua_State* l) {
         luaL_checktype(l, 1, LUA_TBOOLEAN);
         return lua_toboolean(l, 1) != 0;
+    }
+    static int world_number(lua_State* l, ActionKind kind, double lo, double hi, bool whole = false) {
+        const double n = luaL_checknumber(l, 1);
+        if (!std::isfinite(n) || n < lo || n > hi || (whole && std::floor(n) != n)) {
+            lua_pushboolean(l, 0); return 1;
+        }
+        return submit(l, {kind, false, static_cast<float>(n)});
+    }
+    static int game_set_clock(lua_State* l) {
+        const auto h = luaL_checkinteger(l, 1), m = luaL_checkinteger(l, 2);
+        if (h < 0 || h > 23 || m < 0 || m > 59) { lua_pushboolean(l, 0); return 1; }
+        return submit(l, {ActionKind::SetClock, false, float(h), float(m)});
+    }
+    static int game_pause_clock(lua_State* l) { return submit(l, {ActionKind::PauseClock, checked_bool(l)}); }
+    static int game_set_weather(lua_State* l) { return world_number(l, ActionKind::SetWeather, 0, 10, true); }
+    static int game_reset_weather(lua_State* l) { return submit(l, {ActionKind::ResetWeather}); }
+    static int game_set_rain(lua_State* l) { return world_number(l, ActionKind::SetRain, 0, 1); }
+    static int game_time_scale(lua_State* l) { return world_number(l, ActionKind::TimeScale, .1, 1); }
+    static int game_restore_vitals(lua_State* l) { return submit(l, {ActionKind::RestoreVitals}); }
+    static int game_freeze_player(lua_State* l) { return submit(l, {ActionKind::FreezePlayer, checked_bool(l)}); }
+    static int game_clock(lua_State* l) {
+        auto v = game_state(l);
+        if (!v.player_valid || !v.clock_valid) { lua_pushnil(l); return 1; }
+        lua_createtable(l, 0, 2);
+        lua_pushinteger(l, v.clock_hour); lua_setfield(l, -2, "hour");
+        lua_pushinteger(l, v.clock_minute); lua_setfield(l, -2, "minute");
+        return 1;
     }
     static int game_seatbelt(lua_State* l) {
         return submit(l, {ActionKind::Seatbelt, checked_bool(l)});
@@ -289,6 +615,21 @@ struct Scripts::Instance {
         }
         return submit(l, {ActionKind::HealthPercent, false, static_cast<float>(n)});
     }
+    static int game_undo_teleport(lua_State* l) { return submit(l,{ActionKind::UndoTeleport}); }
+    static int game_hold_weather(lua_State* l) {
+        const bool on = checked_bool(l);
+        const auto index = on ? luaL_checkinteger(l,2) : 0;
+        if (index < 0 || index >= 11) { lua_pushboolean(l,0); return 1; }
+        return submit(l,{ActionKind::HoldWeather,on,static_cast<float>(index)});
+    }
+    static int game_hold_speed(lua_State* l) {
+        const bool on = checked_bool(l);
+        const auto scale = on ? luaL_checknumber(l,2) : 1.0;
+        if (!std::isfinite(scale) || scale < .1 || scale > 1.0) { lua_pushboolean(l,0); return 1; }
+        return submit(l,{ActionKind::HoldSpeed,on,static_cast<float>(scale)});
+    }
+    static int game_clean_player(lua_State* l) { return submit(l, {ActionKind::CleanPlayer}); }
+    static int game_auto_heal(lua_State* l) { return submit(l, {ActionKind::AutoHeal, checked_bool(l)}); }
     static int game_heal(lua_State* l) {
         return submit(l, {ActionKind::Heal});
     }
@@ -340,6 +681,11 @@ struct Scripts::Instance {
         lua_setfield(l, -2, "doors_available");
         lua_pushboolean(l, v.vehicle_engine_restore_available);
         lua_setfield(l, -2, "engine_restore_available");
+        lua_pushboolean(l, v.vehicle_ownership_available);
+        lua_setfield(l, -2, "ownership_available");
+        lua_pushboolean(l, v.vehicle_lock_available);
+        lua_setfield(l, -2, "lock_available");
+        lua_pushboolean(l,v.auto_protection); lua_setfield(l,-2,"auto_protection");
         return 1;
     }
     static int game_spawn_vehicle(lua_State* l) {
@@ -359,6 +705,8 @@ struct Scripts::Instance {
         return vehicle_submit(
             l, {VehicleKind::Spawn, warp, 0, native::parse_model(std::string_view(key, len)), ground});
     }
+    static int game_vehicle_auto_protection(lua_State* l) { return vehicle_submit(l,{VehicleKind::AutoProtection,checked_bool(l)}); }
+    static int game_vehicle_lock(lua_State* l) { return vehicle_submit(l, {VehicleKind::DoorLock, checked_bool(l)}); }
     static int game_vehicle_repair(lua_State* l) {
         return vehicle_submit(l, {VehicleKind::Repair});
     }
@@ -404,6 +752,11 @@ struct Scripts::Instance {
         }
         return vehicle_submit(l, {VehicleKind::Door, on, static_cast<float>(n)});
     }
+    static int game_vehicle_auto_repair(lua_State* l) { return vehicle_submit(l, {VehicleKind::AutoRepair, checked_bool(l)}); }
+    static int game_vehicle_max_performance(lua_State* l) { return vehicle_submit(l, {VehicleKind::MaxPerformance}); }
+    static int game_vehicle_take_ownership(lua_State* l) {
+        return vehicle_submit(l, {VehicleKind::MarkOwned});
+    }
     static int game_vehicle_restore_engine(lua_State* l) {
         return vehicle_submit(l, {VehicleKind::RestoreEngine});
     }
@@ -442,6 +795,49 @@ struct Scripts::Instance {
         lua_pushinteger(s, static_cast<lua_Integer>(game_state(s).ambiguous_count));
         return 1;
     }
+    static GameIdentity game_identity(lua_State* s) noexcept {
+        auto* g = self(s).owner.game_;
+        return g ? g->identity() : GameIdentity{};
+    }
+    static int dictionary_count(lua_State* s) {
+        lua_pushinteger(s, static_cast<lua_Integer>(native_dictionary::entries(game_identity(s).target).size())); return 1;
+    }
+    static int dictionary_source(lua_State* s) {
+        lua_pushstring(s, native_dictionary::source(game_identity(s).target)); return 1;
+    }
+    static int dictionary_list(lua_State* s) { return native_dictionary::page(s, game_identity(s).target, false); }
+    static int dictionary_search(lua_State* s) { return native_dictionary::page(s, game_identity(s).target, true); }
+    static int dictionary_find(lua_State* s) { return native_dictionary::lookup(s, game_identity(s).target, false); }
+    static int dictionary_get(lua_State* s) { return native_dictionary::lookup(s, game_identity(s).target, true); }
+    static int dictionary_exists(lua_State* s) { return native_dictionary::lookup(s, game_identity(s).target, false, true); }
+    static int dictionary_signature(lua_State* s) { return native_dictionary::signature(s, game_identity(s).target); }
+    static int dictionary_namespaces(lua_State* s) { return native_dictionary::namespaces(s, game_identity(s).target); }
+    static int dictionary_supported(lua_State* s) {
+        // Individual reference rows do not establish verified runtime support.
+        native_dictionary::lookup(s, game_identity(s).target, false, true);
+        if (!lua_toboolean(s, -1)) return 1;
+        lua_pop(s, 1); lua_pushnil(s); lua_pushliteral(s, "runtime support not verified by dictionary"); return 2;
+    }
+    static int game_title_binding(lua_State* s) {
+        lua_pushstring(s, game_title(game_identity(s).target)); return 1;
+    }
+    static int game_edition_binding(lua_State* s) {
+        lua_pushstring(s, game_edition(game_identity(s).target)); return 1;
+    }
+    static int game_backend_binding(lua_State* s) {
+        lua_pushstring(s, backend_name(game_identity(s).backend)); return 1;
+    }
+    static int game_build_binding(lua_State* s) {
+        const auto build = game_identity(s).build;
+        if (build) lua_pushstring(s, build); else lua_pushnil(s);
+        return 1;
+    }
+    static int game_supports_binding(lua_State* s) {
+        std::size_t length = 0;
+        const char* key = luaL_checklstring(s, 1, &length);
+        lua_pushboolean(s, supports(self(s).owner.game_, std::string_view(key, length)));
+        return 1;
+    }
     static int game_status(lua_State* s) {
         lua_pushstring(s, game_state(s).status);
         return 1;
@@ -461,6 +857,38 @@ struct Scripts::Instance {
             lua_pushinteger(s, v.mission_hash);
         else
             lua_pushnil(s);
+        return 1;
+    }
+    static int capabilities(lua_State* s) {
+        const auto v = game_state(s);
+        lua_createtable(s, 0, 9);
+        auto flag = [&](const char* key, bool value) { lua_pushboolean(s, value); lua_setfield(s, -2, key); };
+        flag("player", v.player_valid); flag("writes", v.writes_enabled);
+        flag("vehicle", v.vehicle_valid); flag("vehicle_controls", v.vehicle_controls);
+        flag("spawn", v.spawn_available); flag("spawn_busy", v.spawn_busy);
+        flag("clock", v.clock_valid); flag("ownership", v.vehicle_ownership_available);
+        lua_pushinteger(s, static_cast<lua_Integer>(v.sample_age_ms)); lua_setfield(s, -2, "sample_age_ms");
+        return 1;
+    }
+    static int stats_status(lua_State* s) {
+        auto* game = self(s).owner.game_;
+        const auto v = game ? game->stats_snapshot() : StatsSnapshot{};
+        lua_createtable(s, 0, 7);
+        lua_pushboolean(s, v.available); lua_setfield(s, -2, "available");
+        lua_pushboolean(s, v.busy); lua_setfield(s, -2, "busy");
+        lua_pushboolean(s, v.valid); lua_setfield(s, -2, "valid");
+        lua_pushstring(s, v.status); lua_setfield(s, -2, "status");
+        if (v.valid) {
+            lua_pushinteger(s, v.id.base); lua_setfield(s, -2, "base");
+            lua_pushinteger(s, v.id.perm); lua_setfield(s, -2, "permission");
+            lua_pushinteger(s, v.id.prefix); lua_setfield(s, -2, "prefix");
+            switch (v.type) {
+                case StatType::Integer: lua_pushinteger(s, v.value.integer); break;
+                case StatType::Float: lua_pushnumber(s, v.value.decimal); break;
+                case StatType::Boolean: lua_pushboolean(s, v.value.boolean); break;
+            }
+            lua_setfield(s, -2, "value");
+        }
         return 1;
     }
     void table(const char* name_, std::initializer_list<std::pair<const char*, lua_CFunction>> members) {
@@ -487,7 +915,10 @@ struct Scripts::Instance {
             lua_pushnil(s);
             lua_setglobal(s, name_);
         }
-        i.table("game", {{"status", game_status},
+        i.table("game", {{"status", game_status}, {"capabilities", capabilities},
+                         {"title", game_title_binding}, {"edition", game_edition_binding},
+                         {"backend", game_backend_binding}, {"build", game_build_binding},
+                         {"supports", game_supports_binding},
                          {"player", game_player},
                          {"native_count", game_native_count},
                          {"ambiguous_count", game_ambiguous_count},
@@ -498,6 +929,11 @@ struct Scripts::Instance {
                          {"set_ragdoll_allowed", game_ragdoll},
                          {"set_seatbelt", game_seatbelt},
                          {"set_heading", game_heading},
+                         {"clock", game_clock}, {"set_clock", game_set_clock},
+                         {"pause_clock", game_pause_clock}, {"set_weather", game_set_weather},
+                         {"reset_weather", game_reset_weather}, {"set_rain", game_set_rain},
+                         {"set_time_scale", game_time_scale}, {"restore_vitals", game_restore_vitals},
+                         {"freeze_player", game_freeze_player},
                          {"set_infinite_ammo", game_infinite_ammo},
                          {"refill_ammo", game_refill_ammo},
                          {"give_weapon_set", game_weapon_set},
@@ -516,6 +952,9 @@ struct Scripts::Instance {
                          {"vehicle_dirt", game_vehicle_dirt},
                          {"vehicle_door", game_vehicle_door},
                          {"vehicle_restore_engine", game_vehicle_restore_engine},
+                         {"vehicle_take_ownership", game_vehicle_take_ownership},
+                         {"vehicle_auto_repair", game_vehicle_auto_repair},
+                         {"vehicle_max_performance", game_vehicle_max_performance},
                          {"vehicle_engine", game_vehicle_engine},
                          {"vehicle_protection", game_vehicle_protection},
                          {"vehicle_gravity", game_vehicle_gravity},
@@ -528,15 +967,119 @@ struct Scripts::Instance {
                          {"vehicle_top_speed", game_vehicle_top_speed},
                          {"vehicle_action_status", game_vehicle_status}});
         i.table("logger", {{"info", log_info}});
+        i.table("config", {{"get", config_get}, {"set", config_set}, {"save", config_save}});
+        i.table("util", {{"monotonic_ms", monotonic_ms}});
+        lua_pushlightuserdata(s, &i);
+        lua_pushcclosure(s, module_chunk, 1);
+        lua_setglobal(s, "__aurora_module_chunk");
         i.table("notifications", {{"push", notify}});
-        i.table("script", {{"spawn", spawn}, {"wait", wait}, {"on_unload", on_unload}});
-        i.table("ui", {{"notify", notify},
+        i.table("script", {{"spawn", spawn}, {"wait", wait}, {"cancel", cancel}, {"info", script_info}, {"on_unload", on_unload}});
+        i.table("scheduler", {{"spawn", spawn}, {"wait", wait}, {"cancel", cancel}, {"count", count_tasks}});
+        i.table("events", {{"on", on_event}});
+        i.table("player", {{"get", game_player}, {"heal", game_heal}, {"clean", game_clean_player}, {"auto_heal", game_auto_heal}, {"undo_teleport", game_undo_teleport}, {"restore_vitals", game_restore_vitals},
+            {"set_god_mode", game_god}, {"set_visible", game_visible}, {"clear_wanted", game_clear_wanted},
+            {"set_never_wanted", game_never_wanted}, {"teleport", game_teleport}, {"set_heading", game_heading},
+            {"set_health_percent", game_health_percent}, {"freeze", game_freeze_player},
+            {"set_ragdoll_allowed", game_ragdoll}, {"set_seatbelt", game_seatbelt}, {"action_status", game_action_status}});
+        i.table("weapons", {{"set_infinite_ammo", game_infinite_ammo}, {"refill_ammo", game_refill_ammo},
+            {"give_set", game_weapon_set}, {"give_all", game_all_weapons}});
+        i.table("vehicle", {{"get", game_vehicle}, {"spawn", game_spawn_vehicle}, {"set_locked", game_vehicle_lock}, {"auto_protection", game_vehicle_auto_protection}, {"repair", game_vehicle_repair},
+            {"wash", game_vehicle_wash}, {"set_dirt", game_vehicle_dirt}, {"set_door", game_vehicle_door},
+            {"restore_engine", game_vehicle_restore_engine}, {"take_ownership", game_vehicle_take_ownership},
+            {"auto_repair", game_vehicle_auto_repair}, {"max_performance", game_vehicle_max_performance},
+            {"set_engine", game_vehicle_engine}, {"set_protection", game_vehicle_protection},
+            {"set_gravity", game_vehicle_gravity}, {"set_handbrake", game_vehicle_handbrake},
+            {"ground", game_vehicle_ground}, {"close_doors", game_vehicle_close_doors}, {"set_lights", game_vehicle_lights},
+            {"set_speed", game_vehicle_speed}, {"set_power", game_vehicle_power}, {"set_top_speed", game_vehicle_top_speed},
+            {"action_status", game_vehicle_status}});
+        i.table("world", {{"clock", game_clock}, {"hold_weather", game_hold_weather}, {"hold_time_scale", game_hold_speed}, {"set_clock", game_set_clock}, {"pause_clock", game_pause_clock},
+            {"set_weather", game_set_weather}, {"reset_weather", game_reset_weather}, {"set_rain", game_set_rain},
+            {"set_time_scale", game_time_scale}});
+        i.table("g_stats", {{"snapshot", stats_status}});
+        lua_getglobal(s, "g_stats"); lua_setglobal(s, "stats");
+        i.table("g_imgui", {{"notify", notify},
                        {"on_draw", on_draw},
                        {"text", text},
                        {"button", button},
                        {"checkbox", checkbox},
                        {"slider", slider},
-                       {"image", image}});
+                       {"image", image}, {"separator", separator}, {"same_line", same_line},
+                       {"input_text", input_text}, {"input_int", input_int}, {"progress", progress},
+                       {"on_window", on_window}, {"set_window_visible", window_visible_set}, {"is_window_visible", window_visible_get},
+                       {"slider_float", slider}, {"slider_int", slider_int}, {"spacing", spacing}, {"dummy", dummy},
+                       {"text_colored", text_colored}, {"set_next_item_width", item_width},
+                       {"selectable",selectable}, {"combo",combo}, {"color_edit3",color_edit3},
+                       {"child", child}, {"table", table_scope}, {"table_next_column", table_next}});
+        i.table("g_draw", {{"on_draw",on_hud}, {"rect",draw_rect<false>}, {"rect_filled",draw_rect<true>},
+                       {"rect_gradient",draw_gradient}, {"line",draw_line}, {"circle",draw_circle<false>}, {"circle_filled",draw_circle<true>},
+                       {"triangle",draw_triangle<false>}, {"triangle_filled",draw_triangle<true>},
+                       {"text",draw_text}, {"image",draw_image}, {"screen_size",screen_size}, {"text_size",text_size}});
+        lua_getglobal(s, "g_imgui"); lua_setglobal(s, "ui"); // same table, legacy alias
+        i.table("g_natives", {{"count", dictionary_count}, {"source", dictionary_source},
+            {"list", dictionary_list}, {"search", dictionary_search}, {"find", dictionary_find},
+            {"get", dictionary_get}, {"exists", dictionary_exists}, {"namespaces", dictionary_namespaces},
+            {"signature", dictionary_signature}, {"is_supported", dictionary_supported}});
+        // Trusted SDK helpers use the same bounded task API as user scripts.
+        constexpr auto helpers = R"lua(
+            local chunk = __aurora_module_chunk
+            __aurora_module_chunk = nil
+            local cache, loading = {}, {}
+            function require(name)
+                assert(type(name) == 'string', 'expected module name')
+                if cache[name] ~= nil then return cache[name] end
+                assert(not loading[name], 'module cycle or previous module failure')
+                loading[name] = true
+                local result = chunk(name)()
+                if result == nil then result = true end
+                cache[name], loading[name] = result, nil
+                return result
+            end
+            function util.clamp(value, low, high)
+                assert(type(value)=='number' and type(low)=='number' and type(high)=='number' and low<=high, 'invalid range')
+                return math.max(low, math.min(high, value))
+            end
+            function util.lerp(a,b,t) return a+(b-a)*t end
+            function util.api_version() return '0.6.1' end
+            function util.joaat(text)
+                assert(type(text)=='string' and #text<=4096, 'expected string up to 4096 bytes')
+                local hash = 0
+                for j=1,#text do
+                    local byte = string.byte(text,j)
+                    if byte>=65 and byte<=90 then byte=byte+32 end
+                    hash=(hash+byte)&0xffffffff
+                    hash=(hash+(hash<<10))&0xffffffff
+                    hash=hash~(hash>>6)
+                end
+                hash=(hash+(hash<<3))&0xffffffff
+                hash=hash~(hash>>11)
+                return (hash+(hash<<15))&0xffffffff
+            end
+            local spawn, wait = scheduler.spawn, scheduler.wait
+            local function check(ms, fn)
+                assert(type(ms) == 'number' and math.type(ms) == 'integer' and ms >= 0 and ms <= 3600000, 'invalid delay')
+                assert(type(fn) == 'function', 'expected function')
+            end
+            function scheduler.after(ms, fn)
+                check(ms, fn)
+                return spawn(function() wait(ms); fn() end)
+            end
+            function scheduler.every(ms, fn)
+                check(ms, fn)
+                return spawn(function() while true do fn(); wait(ms) end end)
+            end
+        )lua";
+        if (luaL_loadstring(s, helpers) != LUA_OK) return lua_error(s);
+        lua_call(s, 0, 0);
+        if (luaL_loadstring(s, native_views::bootstrap) != LUA_OK) return lua_error(s);
+        lua_call(s, 0, 0);
+        if (luaL_loadstring(s, script_reference::bootstrap) != LUA_OK) return lua_error(s);
+        lua_call(s, 0, 0);
+        lua_pushlightuserdata(s, &i);
+        lua_pushcclosure(s, menu_heading, 1);
+        lua_setglobal(s, "__aurora_menu_heading");
+        if (luaL_loadstring(s, script_menu::bootstrap) != LUA_OK) return lua_error(s);
+        lua_call(s, 0, 1);
+        i.menu_ref = luaL_ref(s, LUA_REGISTRYINDEX);
         return 0;
     }
     bool start(const std::string& source) {
@@ -574,32 +1117,72 @@ struct Scripts::Instance {
             if (ref == draw_ref) {
                 luaL_unref(L, LUA_REGISTRYINDEX, draw_ref);
                 draw_ref = LUA_NOREF;
+            } else if (ref == window_ref) {
+                luaL_unref(L,LUA_REGISTRYINDEX,window_ref); window_ref=LUA_NOREF;
+            } else if (ref == hud_ref) {
+                luaL_unref(L,LUA_REGISTRYINDEX,hud_ref); hud_ref=LUA_NOREF;
+            } else if (ref == menu_ref) {
+                luaL_unref(L, LUA_REGISTRYINDEX, menu_ref);
+                menu_ref = LUA_NOREF;
             }
         }
+    }
+    void fire(Event event) {
+        auto& ref = event_refs[event];
+        if (ref == LUA_NOREF) return;
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        limit(L);
+        if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+            error(L, event_names[event]);
+            luaL_unref(L, LUA_REGISTRYINDEX, ref);
+            ref = LUA_NOREF;
+        }
+    }
+    void dispatch_events() {
+        const auto v = owner.game_ ? owner.game_->snapshot() : GameSnapshot{};
+        const auto old = previous;
+        previous = v;
+        const bool changed = v.player_valid && old.player_valid &&
+            (v.ped_low != old.ped_low || v.ped_high != old.ped_high);
+        const bool vehicle_changed = v.vehicle_valid && old.vehicle_valid &&
+            (v.vehicle_low != old.vehicle_low || v.vehicle_high != old.vehicle_high);
+        if (old.player_valid && !v.player_valid) fire(Unready);
+        if (!old.player_valid && v.player_valid) fire(Ready);
+        if (changed) fire(PlayerChanged);
+        if (old.vehicle_valid && (!v.vehicle_valid || vehicle_changed)) fire(VehicleExited);
+        if (v.vehicle_valid && (!old.vehicle_valid || vehicle_changed)) fire(VehicleEntered);
+        if (v.player_valid && old.player_valid && !changed && v.extras_valid && old.extras_valid && v.wanted != old.wanted)
+            fire(WantedChanged);
+        fire(Tick);
     }
     void tick() {
+        // Do not resume tasks created during this tick until the next tick.
+        const auto initial = tasks.size();
+        dispatch_events();
         const auto now = Clock::now();
-        for (auto it = tasks.begin(); it != tasks.end();) {
-            if (now < it->due) {
-                ++it;
-                continue;
-            }
-            limit(it->thread); // Reset on every resume, never cumulatively across yields.
+        for (std::size_t index = 0; index < initial; ++index) {
+            auto& task = tasks[index]; // Capacity is reserved; spawn cannot exceed MaxTasks.
+            if (task.cancelled || now < task.due) continue;
+            limit(task.thread);
             int n = 0;
-            int status = lua_resume(it->thread, nullptr, 0, &n);
+            const int status = lua_resume(task.thread, nullptr, 0, &n);
             if (status == LUA_YIELD) {
-                lua_Integer ms = n == 1 && lua_isinteger(it->thread, -1) ? lua_tointeger(it->thread, -1) : 0;
-                lua_settop(it->thread, 0);
-                it->due = now + std::chrono::milliseconds(std::clamp<lua_Integer>(ms, 0, 3600000));
-                ++it;
+                const lua_Integer ms = n == 1 && lua_isinteger(task.thread, -1) ? lua_tointeger(task.thread, -1) : 0;
+                lua_settop(task.thread, 0);
+                task.due = Clock::now() + std::chrono::milliseconds(std::clamp<lua_Integer>(ms, 0, 3600000));
             } else {
-                if (status != LUA_OK)
-                    error(it->thread, "task");
-                luaL_unref(L, LUA_REGISTRYINDEX, it->ref);
-                it = tasks.erase(it);
+                if (status != LUA_OK) error(task.thread, "task");
+                task.cancelled = true;
             }
         }
+        // Cancellation is deferred until no Lua task is running.
+        for (auto it = tasks.begin(); it != tasks.end();) {
+            if (!it->cancelled) { ++it; continue; }
+            luaL_unref(L, LUA_REGISTRYINDEX, it->ref);
+            it = tasks.erase(it);
+        }
     }
+
 };
 Scripts::Scripts(std::filesystem::path directory, GamePort* game)
     : directory_(std::filesystem::absolute(std::move(directory))), game_(game) {
@@ -629,9 +1212,11 @@ std::vector<Scripts::Entry> Scripts::entries() const {
         auto p = it->path();
         if (p.extension() != ".lua" || !it->is_regular_file(ec))
             continue;
-        bool active = std::any_of(active_.begin(), active_.end(),
+        const auto active = std::find_if(active_.begin(), active_.end(),
                                   [&](const auto& i) { return i->file.filename() == p.filename(); });
-        out.push_back({p.filename(), active, active ? "Loaded" : "Stopped"});
+        const bool running = active != active_.end();
+        out.push_back({p.filename(), running, running ? "Loaded" : "Stopped",
+                       running ? (*active)->task_count() : 0, running ? (*active)->memory.used : 0});
     }
     std::sort(out.begin(), out.end(), [](auto& a, auto& b) { return a.file < b.file; });
     return out;
@@ -666,6 +1251,7 @@ void Scripts::unload(const std::filesystem::path& file) {
         std::find_if(active_.begin(), active_.end(), [&](auto& i) { return i->file.filename() == file; });
     if (it == active_.end())
         return;
+    (*it)->unloading = true;
     (*it)->callback((*it)->unload_ref, "unload");
     (*it)->note("unloaded");
     notifications_.push(utf8(file) + " unloaded", NoticeTone::Info);
@@ -684,9 +1270,31 @@ void Scripts::draw(const std::filesystem::path& file, UiPort& ui) {
         if (i->file.filename() == file) {
             i->port = &ui;
             i->ui_calls = 0;
+            ui.stable_ids(true);
+            i->callback(i->menu_ref, "menu draw");
+            ui.stable_ids(false);
+            i->ui_calls = 0;
             i->callback(i->draw_ref, "draw");
             i->port = nullptr;
             break;
         }
+}
+void Scripts::draw_windows(UiPort& ui) {
+    for(auto& i:active_) {
+        if(i->window_ref==LUA_NOREF||!i->window_visible) continue;
+        bool show=ui.begin_window(i->window_title.c_str(),script_storage::hex(i->name).c_str(),i->window_width,i->window_height,i->window_visible);
+        if(show) {
+            i->port=&ui; i->ui_calls=0; ui.stable_ids(false);
+            i->callback(i->window_ref,"window draw"); i->port=nullptr;
+        }
+        ui.end_window();
+    }
+}
+void Scripts::draw_hud(DrawPort& draw) {
+    for(auto& i:active_) {
+        if(i->hud_ref==LUA_NOREF) continue;
+        i->draw_port=&draw; i->hud_calls=0;
+        i->callback(i->hud_ref,"HUD draw"); i->draw_port=nullptr;
+    }
 }
 } // namespace aurora

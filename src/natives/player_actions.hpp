@@ -19,7 +19,22 @@ inline constexpr std::array extra_player_anchors{
     Anchor{"SET_ENTITY_HEADING", 0xBA3B9AE430D463F9ULL, 0x03C13B80},
     Anchor{"SET_PED_INFINITE_AMMO_CLIP", 0x494358BE0455E1F9ULL, 0x04A90C30},
     Anchor{"_REFILL_AMMO_IN_CURRENT_PED_WEAPON", 0x543FAA0BF5D54848ULL, 0x04A8CA20},
-    Anchor{"_GIVE_WEAPON_COLLECTION_TO_PED", 0x338DA2FB7665FB50ULL, 0x04A87EA0}};
+    Anchor{"_GIVE_WEAPON_COLLECTION_TO_PED", 0x338DA2FB7665FB50ULL, 0x04A87EA0},
+    Anchor{"SET_CLOCK_TIME", 0x04D21127C5AD3A60ULL, 0x3CD69A0},
+    Anchor{"PAUSE_CLOCK", 0x6D40C881B2E5A6F3ULL, 0x3CD53C0},
+    Anchor{"SET_WEATHER_TYPE", 0x01F6A4A5A6E8B0E5ULL, 0x3E920D0},
+    Anchor{"CLEAR_WEATHER_TYPE_PERSIST", 0xECE1B51627A201A3ULL, 0x3E83470},
+    Anchor{"SET_RAIN", 0xD97CF029E6C203FAULL, 0x3E913F0},
+    Anchor{"SET_TIME_SCALE", 0xAF7AB7A9697D509FULL, 0x3E91720},
+    Anchor{"VI_GET_PED_VITAL_MAX", 0x9B2B5774602469A3ULL, 0x4BCD1B0},
+    Anchor{"VI_SET_PED_VITAL", 0xC3357AF4A6E5DEC9ULL, 0x4BD79E0},
+    Anchor{"FREEZE_ENTITY_POSITION", 0x294E68AB82610485ULL, 0x3C08A00},
+    Anchor{"GET_CLOCK_HOURS", 0x3D4E6E6637D30DF7ULL, 0x3CD0E10},
+    Anchor{"GET_CLOCK_MINUTES", 0x47DC2440B1E9DDCEULL, 0x3CD0E60},
+    Anchor{"CLEAR_PED_BLOOD_DAMAGE", 0x5A5BA7E8701DD98AULL, 0x04BC7CA0},
+    Anchor{"CLEAR_PED_WETNESS", 0x255BC181638DF889ULL, 0x04BC8650}};
+inline constexpr const char* weather_keys[] = {"sunny", "am_clear", "highpressure", "am_mixed", "fog", "am_fog", "am_heavyrain", "am_thunder_storm", "am_thunder_lightning_au", "am_tropical_storm", "hurricane"};
+inline constexpr const char* weather_labels[] = {"Sunny", "Clear", "High pressure", "Mixed", "Fog", "Heavy fog", "Heavy rain", "Thunderstorm", "Lightning", "Tropical storm", "Hurricane"};
 inline constexpr std::array<std::uint32_t, 4> weapon_sets{0xFCAFBFAA, 0x8FC3EC57, 0x487FAADF, 0xDCEF21B9};
 constexpr std::uint32_t joaat(const char* s) noexcept {
     std::uint32_t h = 0;
@@ -49,18 +64,65 @@ constexpr int extra_index(ActionKind k) noexcept {
     case ActionKind::GiveWeaponSet:
     case ActionKind::GiveAllWeapons:
         return 4;
+    case ActionKind::SetClock: return 5;
+    case ActionKind::PauseClock: return 6;
+    case ActionKind::SetWeather:
+    case ActionKind::HoldWeather: return 7;
+    case ActionKind::ResetWeather: return 8;
+    case ActionKind::SetRain: return 9;
+    case ActionKind::TimeScale:
+    case ActionKind::HoldSpeed: return 10;
+    case ActionKind::RestoreVitals: return 11;
+    case ActionKind::FreezePlayer: return 13;
+    case ActionKind::CleanPlayer: return 16;
     default:
         return -1;
     }
 }
 constexpr bool extra_available(std::uint32_t mask, ActionKind k) noexcept {
     int i = extra_index(k);
+    if (k == ActionKind::HoldWeather) return (mask & (3u << 7)) == (3u << 7);
+    if (k == ActionKind::CleanPlayer) return (mask & (3u << 16)) == (3u << 16);
+    if (k == ActionKind::RestoreVitals) return (mask & (3u << 11)) == (3u << 11);
     return i < 0 || (mask & (1u << i)) != 0;
 }
 inline constexpr Anchor ragdoll_anchor{"SET_PED_CAN_RAGDOLL", 0xA95AB1D54ED7C88FULL, 0x04BD83B0};
 // Additional optional anchors: Scarlett TSV and ViceHook agree on signatures.
 inline constexpr std::array wanted_anchors{Anchor{"GET_MAX_WANTED_LEVEL", 0x1D4867B52FB3052EULL, 0x03E86760},
                                            Anchor{"SET_MAX_WANTED_LEVEL", 0x11DC91E6D75B42D3ULL, 0x03E90B70}};
+// These optional handlers are corroborated by both ViceHook and ScriptHook VI.
+// Police reports are an AUDIO native, not a confirmed regional bounty reset.
+inline constexpr std::array heat_anchors{
+    Anchor{"GET_WANTED_SCORE", 0xB7E09B7422A029FEULL, 0x03E88620},
+    Anchor{"CANCEL_ALL_POLICE_REPORTS", 0x898F4E904B06F050ULL, 0x04BF26C0}};
+inline Result<int> read_wanted_score(Invoker& inv, Guid ped) noexcept {
+    auto r = inv.invoke<int>(heat_anchors[0].hash, ped);
+    if (r && r.value < 0)
+        return {Error::backend_fault, 0};
+    return r;
+}
+struct WantedClearResult {
+    bool cleared = false, reports_cancelled = false, score_known = false;
+    int score = -1;
+};
+inline WantedClearResult clear_wanted_and_reports(Invoker& inv, Guid ped,
+                                                   const GameSnapshot& s) noexcept {
+    WantedClearResult out;
+    if (!valid_ped(ped) || !s.player_valid || !s.extras_valid || s.health <= 0)
+        return out;
+    out.cleared = bool(inv.invoke<void>(player_anchors[6].hash, ped));
+    if (!out.cleared)
+        return out;
+    if (s.police_reports_available)
+        out.reports_cancelled = bool(inv.invoke<void>(heat_anchors[1].hash));
+    if (s.wanted_score_available) {
+        auto score = read_wanted_score(inv, ped);
+        out.score_known = bool(score);
+        if (score)
+            out.score = score.value;
+    }
+    return out;
+}
 inline Result<int> read_wanted_cap(Invoker& inv) noexcept {
     auto r = inv.invoke<int>(wanted_anchors[0].hash);
     if (r && (r.value < 0 || r.value > 6))
@@ -143,6 +205,25 @@ inline bool valid_action(PlayerAction a) noexcept {
         return std::isfinite(a.x) && a.x >= 0 && a.x <= 360;
     case ActionKind::GiveWeaponSet:
         return std::isfinite(a.x) && a.x >= 0 && a.x < 4 && std::floor(a.x) == a.x;
+    case ActionKind::PauseClock:
+    case ActionKind::ResetWeather:
+    case ActionKind::RestoreVitals:
+    case ActionKind::FreezePlayer:
+    case ActionKind::CleanPlayer:
+    case ActionKind::AutoHeal:
+    case ActionKind::UndoTeleport: return true;
+    case ActionKind::SetClock:
+        return a.x >= 0 && a.x <= 23 && std::floor(a.x) == a.x && a.y >= 0 && a.y <= 59 && std::floor(a.y) == a.y;
+    case ActionKind::HoldWeather:
+        if (!a.on) return true;
+        [[fallthrough]];
+    case ActionKind::SetWeather:
+        return a.x >= 0 && a.x < std::size(weather_keys) && std::floor(a.x) == a.x;
+    case ActionKind::SetRain: return a.x >= 0 && a.x <= 1;
+    case ActionKind::HoldSpeed:
+        if (!a.on) return true;
+        [[fallthrough]];
+    case ActionKind::TimeScale: return a.x >= .1f && a.x <= 1;
     case ActionKind::HealthPercent:
         return std::isfinite(a.x) && a.x >= 1 && a.x <= 100;
     case ActionKind::Teleport:
@@ -160,6 +241,31 @@ inline bool execute_action(Invoker& inv, Guid ped, PlayerAction a, const GameSna
     const int i = extra_index(a.kind);
     const auto h = i >= 0 ? extra_player_anchors[static_cast<std::size_t>(i)].hash : 0;
     switch (a.kind) {
+    case ActionKind::SetClock:
+        return bool(inv.invoke<void>(h, static_cast<int>(a.x), static_cast<int>(a.y), 0, false));
+    case ActionKind::PauseClock: return bool(inv.invoke<void>(h, a.on, false));
+    case ActionKind::SetWeather:
+        return bool(inv.invoke<void>(h, joaat(weather_keys[static_cast<int>(a.x)]), true, false, true, 0.f, false, false));
+    case ActionKind::ResetWeather: return bool(inv.invoke<void>(h));
+    case ActionKind::SetRain:
+    case ActionKind::TimeScale: return bool(inv.invoke<void>(h, a.x));
+    case ActionKind::CleanPlayer:
+        return bool(inv.invoke<void>(h, ped)) && bool(inv.invoke<void>(extra_player_anchors[17].hash, ped));
+    case ActionKind::AutoHeal: return false; // Script callback owns the policy.
+    case ActionKind::FreezePlayer: return !s.in_vehicle && bool(inv.invoke<void>(h, ped, a.on));
+    case ActionKind::RestoreVitals: {
+        // Read all six maxima before writing; unknown or absent slots are not guessed.
+        std::array<float, 6> maxima{};
+        for (int j = 0; j < 6; ++j) {
+            auto r = inv.invoke<float>(h, ped, j);
+            if (!r || !std::isfinite(r.value) || r.value > 100000.f) return false;
+            maxima[j] = r.value;
+        }
+        if (!inv.invoke<void>(player_anchors[1].hash, ped, s.max_health, Guid{}, false, false)) return false;
+        for (int j = 0; j < 6; ++j)
+            if (maxima[j] > 0 && !inv.invoke<void>(extra_player_anchors[12].hash, ped, maxima[j], j)) return false;
+        return true;
+    }
     case ActionKind::InfiniteAmmo:
         return bool(inv.invoke<void>(h, ped, a.on));
     case ActionKind::Seatbelt:
