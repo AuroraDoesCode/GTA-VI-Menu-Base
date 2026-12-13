@@ -1,11 +1,11 @@
-#include "game_bridge.hpp"
+#include "core/game_bridge.hpp"
 #include "games/universal_bridge.hpp"
 #include "games/gta_vi/entry.hpp"
 #include "games/gta_v_enhanced/entry.hpp"
 #include "games/gta_v_legacy/entry.hpp"
 #include "games/preview_backend.hpp"
 #include "games/gta_v_legacy/backend.hpp"
-#include "host_profile.hpp"
+#include "core/host_profile.hpp"
 #include <cstdlib>
 #include <iostream>
 using namespace aurora;

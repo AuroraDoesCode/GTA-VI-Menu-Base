@@ -1,7 +1,7 @@
-#include "games/gta_v_common/features/features.hpp"
+#include "games/gta_v_enhanced/features/features.hpp"
 #include <iostream>
 #include <stdexcept>
-using namespace aurora::gta_v_common::features;
+using namespace aurora::enhanced::features;
 int checks=0;
 void check(bool ok){++checks;if(!ok)throw std::runtime_error("check "+std::to_string(checks));}
 template<class C,class V> void exercise(C& catalog,V a,V b,V invalid,const std::string& badrow){

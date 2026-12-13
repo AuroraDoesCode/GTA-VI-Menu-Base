@@ -1,4 +1,4 @@
--- This example does not change game state unless a control is used.
+
 local root = menu.my_root()
 local general = root:list("General")
 local monitor = general:group("Player monitor")

@@ -1,4 +1,4 @@
--- AuroraVI 0.5.0 SDK demonstration. No game changes unless a button is pressed.
+
 local query = ""
 local interval = 1000
 local task = nil

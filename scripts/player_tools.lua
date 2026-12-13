@@ -1,4 +1,4 @@
--- Offline story-mode example. No changes until a button is clicked.
+
 ui.on_draw(function()
     local p = game.player()
     if not p then ui.text('Waiting for player sample'); return end

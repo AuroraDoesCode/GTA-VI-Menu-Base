@@ -5,8 +5,8 @@ struct ValidationSummary {
     std::size_t unique=0, invalid=0, duplicate=0;
     constexpr bool ready() const noexcept {return invalid==0&&duplicate<=1&&unique!=0;}
 };
-// Diagnostics only: do not relax the existing all-or-nothing acceptance rule.
-// No raw handler values are logged.
+
+
 template<class Range,class Valid>
 ValidationSummary summarize_validation(const Range& values,Valid valid) noexcept {
     ValidationSummary result;

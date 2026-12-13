@@ -21,3 +21,6 @@ CMakeUserPresets.json
 *.pdb
 *.obj
 *.ilk
+# Python cache
+__pycache__/
+*.py[cod]

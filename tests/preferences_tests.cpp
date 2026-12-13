@@ -1,24 +1,85 @@
-#include "preferences.hpp"
-#include "composition_layout.hpp"
+#include "core/preferences.hpp"
+#include "ui/composition_layout.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aurora;
 int main() {
     Preferences p;
+    assert(p.closed_menu_hint);
+    p.closed_menu_hint=false;
+    p.hud_player=true; p.hud_performance=true; p.hud_crosshair=true; p.hud_clean=true;
+    p.speed_unit=1; p.crosshair_style=2; p.crosshair_size=16.f; p.crosshair_color={.2f,.3f,.4f};
+    p.spawn_warp=true; p.spawn_ground=false; p.saved_power=2.f; p.saved_top=30.f;
+    p.saved_hour=19; p.saved_minute=15; p.saved_weather=7; p.saved_world_speed=.25f;
     p.glow=1.5f; p.closed_notices=true; p.speedometer=true;
     p.custom_accent=true; p.accent={.2f,.3f,.4f};
     p.bookmark_valid=true; p.bookmark={-100,200,6};
     p.favourites={vehicle_catalog[0].key,vehicle_catalog[12].key};
     p.autoload={"example.lua","test script.lua"};
+    assert(put_location(p.locations,{"Beach",{12,34,56},true}));
+    assert(!put_location(p.locations,{"beach",{12,34,56},false}));
+    assert(!put_location(p.locations,{"bad",{999999,0,0},false}));
+    assert(!put_location(p.locations,{"  ",{0,0,0},false}));
+    assert(put_location(p.locations,{"City",{1,2,3},false}));
+    assert(put_location(p.locations,{"City revised",{4,5,6},true},1));
+    assert(!put_location(p.locations,{"City",{4,5,6},false},99));
+    assert(pin_page(p.pinned_pages,"Locations / Saved"));
+    assert(pin_page(p.pinned_pages,"World"));
+    assert(pin_page(p.pinned_pages,"World"));
+    assert(!pin_page(p.pinned_pages,"Unknown"));
+    assert(remember_page(p.recent_pages,"World"));
+    assert(remember_page(p.recent_pages,"Vehicles / Garage"));
+    assert(remember_page(p.recent_pages,"World"));
+    assert(!remember_page(p.recent_pages,"World"));
+    assert(p.recent_pages.size()==2 && p.recent_pages.front()=="World");
+    p.shortcuts[2]="Locations / Saved";
+    p.collapsed_groups[2]=true; p.gamepad_navigation=true;
     std::stringstream text; write_preferences(text,p);
     auto q=read_preferences(text);
     assert(q.glow==p.glow && q.closed_notices && q.speedometer && q.custom_accent);
+    assert(!q.closed_menu_hint);
+    assert(q.hud_player && q.hud_performance && q.hud_crosshair && q.hud_clean);
+    assert(q.speed_unit==1 && q.crosshair_style==2 && q.crosshair_size==16.f && q.crosshair_color==p.crosshair_color);
+    assert(q.spawn_warp && !q.spawn_ground && q.saved_power==2.f && q.saved_top==30.f);
+    assert(q.saved_hour==19 && q.saved_minute==15 && q.saved_weather==7 && q.saved_world_speed==.25f);
+    std::stringstream invalid("speed_unit 99\ncrosshair_style -1\ncrosshair_size 1000\nsaved_hour 24\nsaved_weather -1\nsaved_power 99\n");
+    auto v=read_preferences(invalid);
+    assert(v.speed_unit==0 && v.crosshair_style==0 && v.crosshair_size==20.f && v.saved_hour==12 && v.saved_weather==0 && v.saved_power==5.f);
     assert(q.accent==p.accent && q.bookmark_valid && q.bookmark==p.bookmark);
     assert(q.favourites==p.favourites && q.autoload==p.autoload);
+    assert(q.locations==p.locations && q.pinned_pages==p.pinned_pages && q.recent_pages==p.recent_pages);
+    assert(q.shortcuts==p.shortcuts && q.collapsed_groups==p.collapsed_groups && q.gamepad_navigation);
+    std::vector<NamedLocation> full;
+    for(std::size_t i=0;i<location_limit;++i) assert(put_location(full,{std::to_string(i),{0,0,0},false}));
+    assert(!put_location(full,{"Overflow",{0,0,0},false}));
+    std::vector<std::string> history;
+    for(const auto& d:ui::destinations) remember_page(history,d.label);
+    assert(history.size()==recent_limit && history.front()=="Locations / Saved");
+    std::stringstream malformed_locations("location \"bad\" 999999 0 0 1\nlocation \"ok\" 1 2 3 1\nlocation \"OK\" 1 2 3 0\nshortcut 99 \"World\"\npin_page \"Missing\"\ncollapsed_group 99\n");
+    auto cleaned=read_preferences(malformed_locations);
+    assert(cleaned.locations.size()==1 && cleaned.pinned_pages.empty() && cleaned.shortcuts[0].empty());
     std::stringstream bad("glow 99\nbookmark 900000 0 1\naccent 2 0 0\nfavourite 0\nautoload ../oops.lua\nautoload test.txt\nnotices 7\n");
     auto b=read_preferences(bad);
+    assert(b.closed_menu_hint);
     assert(b.glow==2 && !b.bookmark_valid && b.favourites.empty() && b.autoload.empty() && b.notices && !b.custom_accent);
-    assert(speedometer_layout(1920,1080).y==984);
+    assert(speedometer_layout(1920,1080).x==1596 && speedometer_layout(1920,1080).y==908 && speedometer_layout(1920,1080).w==300 && speedometer_layout(1920,1080).h==148);
     assert(speedometer_layout(300,300).w==0);
+    const auto dir = std::filesystem::temp_directory_path() /
+        ("aurora-prefs-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(std::filesystem::create_directory(dir));
+    const auto path = dir / "preferences.cfg";
+    assert(save_preferences(path, p));
+    assert(load_preferences(path).locations == p.locations);
+    p.hud_clean = false;
+    assert(save_preferences(path, p));
+    assert(!load_preferences(path).hud_clean);
+    assert(std::distance(std::filesystem::directory_iterator(dir), std::filesystem::directory_iterator{}) == 1);
+    const auto blocked = dir / "blocked";
+    assert(std::filesystem::create_directory(blocked));
+    assert(!save_preferences(blocked, p));
+    assert(std::filesystem::is_directory(blocked));
+    assert(!save_preferences(dir / "missing" / "preferences.cfg", p));
+    assert(load_preferences(path).locations == p.locations);
+    std::filesystem::remove_all(dir);
     std::cout << "Preferences round trip, malformed input and speedometer geometry passed\n";
 }

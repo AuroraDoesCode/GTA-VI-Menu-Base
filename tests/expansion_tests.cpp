@@ -1,4 +1,4 @@
-#include "natives/vehicle_actions.hpp"
+#include "games/gta_vi/natives/vehicle_actions.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aurora; using namespace aurora::native;

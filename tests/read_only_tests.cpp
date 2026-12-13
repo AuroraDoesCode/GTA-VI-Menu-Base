@@ -1,4 +1,4 @@
-#include "natives/read_only.hpp"
+#include "games/gta_vi/natives/read_only.hpp"
 #include <cstdlib>
 #include <iostream>
 using namespace aurora::native;

@@ -1,9 +1,9 @@
 #pragma once
-#include "game_api.hpp"
+#include "core/game_api.hpp"
 
 namespace aurora {
-// Deliberately no engine entry points, address discovery, or native ABI.
-// This adapter exercises the common UI/SDK only; all gameplay requests fail closed.
+
+
 class PreviewBackend final : public GamePort {
     GameTarget target_;
 public:
@@ -18,4 +18,4 @@ public:
     }
     bool request_mission_hash() noexcept override { return false; }
 };
-} // namespace aurora
+}

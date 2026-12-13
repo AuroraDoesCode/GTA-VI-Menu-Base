@@ -1,5 +1,5 @@
--- Run using tools/test_bootstraps.py against a local Lua 5.4 library.
--- Both bootstraps are loaded by the runner before this test chunk.
+
+
 assert(g_globals.count()==0 and g_locals.count()==0)
 local doc={edition='enhanced',build='fixture',source='test',entries={{name='Alpha',type='int',description='Test counter'},{name='Beta',type='bool'}}}
 assert(g_globals.load_reference(doc)==2)

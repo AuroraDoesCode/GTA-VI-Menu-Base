@@ -1,4 +1,4 @@
--- Game-independent UI/HUD example. No game actions or native calls.
+
 local show_hud = true
 local choice = 1
 local size = 16

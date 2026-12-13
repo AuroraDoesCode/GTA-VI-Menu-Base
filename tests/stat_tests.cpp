@@ -1,4 +1,4 @@
-#include "natives/stat_actions.hpp"
+#include "games/gta_vi/natives/stat_actions.hpp"
 #include <cassert>
 #include <limits>
 #include <iostream>

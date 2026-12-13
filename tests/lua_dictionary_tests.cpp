@@ -1,4 +1,4 @@
-#include "scripts.hpp"
+#include "scripting/runtime.hpp"
 #include "games/preview_backend.hpp"
 #include <chrono>
 #include <filesystem>
@@ -42,7 +42,7 @@ int main() {
             if (!scripts.load("probe.lua")) { for(auto& m:scripts.logs()) std::cerr<<m<<'\n'; throw std::runtime_error("Lua probe failed"); }
         };
         PreviewBackend legacy(GameTarget::GtaVLegacy), enhanced(GameTarget::GtaVEnhanced), vi(GameTarget::GtaVI);
-        run(&legacy,6568); run(&enhanced,6720); run(&vi,6844); run(nullptr,0);
+        run(&legacy,6568); run(&enhanced,6720); run(&vi,6829); run(nullptr,0);
         std::filesystem::remove_all(root);
     } catch (...) { std::filesystem::remove_all(root); return 1; }
 }

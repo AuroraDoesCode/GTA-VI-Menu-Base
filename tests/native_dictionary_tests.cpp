@@ -1,12 +1,13 @@
-#include "native_dictionary.hpp"
+#include "games/gta_vi/natives/native_dictionary.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <array>
+#include <unordered_set>
 using namespace aurora;
 using namespace aurora::native_dictionary;
 void check(bool value, const char* why) { if (!value) throw std::runtime_error(why); }
 int main() {
-    for (auto [target, count] : std::array<std::pair<GameTarget, std::size_t>,3>{{{GameTarget::GtaVLegacy,6568},{GameTarget::GtaVEnhanced,6720},{GameTarget::GtaVI,6844}}}) {
+    for (auto [target, count] : std::array<std::pair<GameTarget, std::size_t>,3>{{{GameTarget::GtaVLegacy,6568},{GameTarget::GtaVEnhanced,6720},{GameTarget::GtaVI,6829}}}) {
         auto all = entries(target); check(all.size()==count,"catalog count");
         std::size_t wrappers=0, health=0; std::string_view last;
         for (const auto& e: all) {
@@ -18,8 +19,25 @@ int main() {
             std::string_view args(e.parameters);
             while (!args.empty()) { const auto end=args.find('\n'); const auto tab=args.find('\t'); check(end!=args.npos && tab!=args.npos && tab>0 && tab<end && tab+1<end,"parameter encoding"); args.remove_prefix(end+1); }
         }
-        check(health>=1,"health entry"); check(wrappers==(target==GameTarget::GtaVI?3:0),"wrapper count");
+        check(health>=1,"health entry"); check(wrappers==0,"wrapper count");
     }
+    const auto vi = entries(GameTarget::GtaVI);
+    std::unordered_set<std::string_view> vi_hashes;
+    for (const auto& e : vi) check(vi_hashes.insert(e.hash).second, "VI unique reference hashes");
+    for (auto target : {GameTarget::GtaVLegacy, GameTarget::GtaVEnhanced}) {
+        for (const auto& e : entries(target)) check(!vi_hashes.contains(e.hash), "VI/V reference hash isolation");
+    }
+    auto has = [](GameTarget target, std::string_view name) {
+        for (const auto& e : entries(target)) if (name_matches(e,name)) return true;
+        return false;
+    };
+    for (auto name : {"PED::SET_PED_COMPONENT_VARIATION", "PED::SET_PED_PROP_INDEX", "PED::GET_PED_DRAWABLE_VARIATION"}) {
+        check(has(GameTarget::GtaVLegacy,name), "Legacy clothing reference exists");
+        check(has(GameTarget::GtaVEnhanced,name), "Enhanced clothing reference exists");
+        check(!has(GameTarget::GtaVI,name), "VI does not inherit V clothing names");
+    }
+    check(has(GameTarget::GtaVI,"PLAYER::VI_REQUEST_PED_OUTFIT_ASYNC"), "VI outfit metadata present");
+    check(has(GameTarget::GtaVI,"MISC::_GET_PED_CURRENT_OUTFIT_HASH"), "VI outfit read metadata present");
     check(entries(GameTarget::Unknown).empty(),"unknown isolation");
     std::cout << "All three reference dictionaries passed structural validation\n";
 }

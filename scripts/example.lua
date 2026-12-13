@@ -1,4 +1,4 @@
--- Local UI example. Never changes a game or accesses game memory.
+
 local clicks, enabled, amount, ticks = 0, false, 0.5, 0
 script.spawn(function()
     while true do

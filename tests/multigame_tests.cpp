@@ -1,4 +1,4 @@
-#include "host_profile.hpp"
+#include "core/host_profile.hpp"
 #include "games/preview_backend.hpp"
 #include <cstdlib>
 #include <iostream>

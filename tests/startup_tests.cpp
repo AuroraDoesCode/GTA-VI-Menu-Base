@@ -1,4 +1,4 @@
-#include "startup_config.hpp"
+#include "core/startup_config.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <iostream>

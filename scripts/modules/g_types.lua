@@ -1,4 +1,4 @@
--- Portable Lua mathematics; no native memory layout or pointer representation.
+
 local M = {}
 local function finite(x)
     assert(type(x) == 'number' and x == x and math.abs(x) < math.huge, 'finite number required')

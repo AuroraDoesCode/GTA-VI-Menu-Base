@@ -1,4 +1,4 @@
-#include "game_bridge.hpp"
+#include "core/game_bridge.hpp"
 #include "games/gta_v_enhanced/entry.hpp"
 namespace aurora {
 GamePort& game_bridge() noexcept { return enhanced_game_bridge(); }

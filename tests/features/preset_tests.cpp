@@ -1,8 +1,8 @@
-#include "games/gta_v_common/features/features.hpp"
+#include "games/gta_v_enhanced/features/features.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
-using namespace aurora::gta_v_common::features;
+using namespace aurora::enhanced::features;
 int count=0;
 void check(bool pass){++count;if(!pass)throw std::runtime_error("check "+std::to_string(count)+" failed");}
 template<class C,class V>void exercise(V a,V b,V invalid){

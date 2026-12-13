@@ -5,9 +5,8 @@
 #include <vector>
 
 namespace aurora::vi::weapons {
-// Display labels only, selected from Kerosene data/weapons.txt (MIT).
-// Categories inferred from explicit names, not queried from the game.
-// No weapon identifiers, live inventory scanning or execution callbacks.
+
+
 struct ReferenceLabel { std::string_view name; std::size_t category; };
 inline constexpr std::array<ReferenceLabel, 150> reference_labels{{
     {".50 Cal Pistol", 0},

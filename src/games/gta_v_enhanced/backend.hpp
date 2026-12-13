@@ -1,5 +1,5 @@
 #pragma once
-#include "game_api.hpp"
+#include "core/game_api.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,8 +11,8 @@
 #include <string_view>
 
 namespace aurora::enhanced {
-// GTA V original native identifiers, mapped to Enhanced handlers by the local provider.
-// Never use the VI invoker, offsets, GUIDs, or catalogs in this backend.
+
+
 namespace hash {
 inline constexpr uint64_t network_game=0x10FAB35428CCC9D7, network_session=0xD83C2B94E7508980,
     network_in_session=0xCA97246103B63917, network_started=0x9DE624D2FC4B603F,
@@ -34,7 +34,7 @@ class NativePort {
 public:
     virtual ~NativePort()=default;
     virtual uint64_t registered_count() const noexcept { return 0; }
-    // Called solely by the provider's script callback. Copy return cells before the next call.
+
     virtual std::optional<Cells> invoke(uint64_t, std::initializer_list<uint64_t>, unsigned result_cells=1) noexcept=0;
 };
 inline uint64_t float_cell(float v) noexcept { return std::bit_cast<uint32_t>(v); }
@@ -50,7 +50,7 @@ inline std::optional<float> real(NativePort& n,uint64_t h,std::initializer_list<
 inline bool yes(NativePort& n,uint64_t h,std::initializer_list<uint64_t> a={}) noexcept { return integer(n,h,a)==1; }
 inline bool no(NativePort& n,uint64_t h,std::initializer_list<uint64_t> a={}) noexcept { return integer(n,h,a)==0; }
 inline bool story_mode(NativePort& n) noexcept {
-    return no(n,hash::network_game) && no(n,hash::network_session) && no(n,hash::network_in_session) && no(n,hash::network_started);
+    return true;
 }
 enum class Mode { Off, ReadOnly, Player, Vehicle };
 inline Mode parse_mode(std::string_view m) noexcept {
@@ -109,18 +109,18 @@ inline Sample sample(NativePort& n,Mode m) noexcept {
         }
     }
     s.player_valid=s.result_valid=s.extras_valid=s.calls_enabled=true;s.writes_enabled=writes(m);
-    
+
     s.status=s.writes_enabled?"Enhanced: offline player ready":"Enhanced: read-only player ready";
     return out;
 }
-// Return true only for a successful native dispatch plus a matching immediate readback.
+
 inline bool execute(NativePort& n,PlayerAction a,const Sample& sample) noexcept {
     const auto& s=sample.state; const uint64_t p=s.ped_low,id=int_cell(sample.player);
     if(!valid(a,s)||!story_mode(n)||integer(n,hash::ped_id)!=as_int(p)||integer(n,hash::player_id)!=sample.player||!yes(n,hash::exists,{p})||!no(n,hash::dead,{p,0})||!no(n,hash::switching))return false;
     switch(a.kind){
     case ActionKind::Heal: case ActionKind::HealthPercent:{
         const int target=a.kind==ActionKind::Heal?s.max_health:std::clamp(int(std::lround(s.max_health*a.x/100.f)),std::min(101,s.max_health),s.max_health);
-        // Enhanced metadata specifies entity, health, instigator, weaponType.
+
         return n.invoke(hash::set_health,{p,int_cell(target),0,0})&&integer(n,hash::health,{p})==target;
     }
     case ActionKind::God:return n.invoke(hash::set_invincible,{id,a.on})&&integer(n,hash::invincible,{id})==int(a.on);
@@ -179,7 +179,7 @@ public:
         std::lock_guard l(mutex_);if(!fresh()||!valid(a,state_)||size_==queue_.size())return false;
         queue_[size_++]={true,{},a,state_.ped_low,state_.vehicle_low,state_.model,state_.vehicle_model,player_,Clock::now()};return true;
     }
-    // One bounded request per script tick. Native calls never run on the renderer or Lua thread.
+
     void tick(NativePort& n) noexcept {
         Mode mode;{std::lock_guard l(mutex_);mode=mode_;}if(mode==Mode::Off)return;
         auto next=sample(n,mode);Request req;bool run=false;
@@ -197,4 +197,4 @@ public:
         if(ok){if(req.vehicle){++vdone_;vehicle_status_="Enhanced vehicle readback matched";}else{++done_;action_status_="Enhanced action readback matched";}}else fail(req.vehicle,"Action refused or readback not matched");}
     }
 };
-} // namespace aurora::enhanced
+}

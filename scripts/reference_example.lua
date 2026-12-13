@@ -1,4 +1,4 @@
--- Synthetic offline reference data, not actual game globals or locals.
+
 local edition = game.edition() == 'legacy' and 'legacy' or 'enhanced'
 g_globals.load_reference({edition=edition, build='example-only', source='Synthetic SDK example', entries={
     {name='example_counter',type='integer',description='Illustrative counter'},

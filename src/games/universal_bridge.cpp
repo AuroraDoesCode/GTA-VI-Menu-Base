@@ -1,4 +1,4 @@
-#include "game_bridge.hpp"
+#include "core/game_bridge.hpp"
 #include "games/universal_bridge.hpp"
 #include "games/preview_backend.hpp"
 #include "games/gta_vi/entry.hpp"

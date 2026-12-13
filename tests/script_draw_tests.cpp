@@ -1,4 +1,4 @@
-#include "script_draw.hpp"
+#include "scripting/script_draw.hpp"
 #include <stdexcept>
 #include <limits>
 #include <iostream>

@@ -1,14 +1,14 @@
 #pragma once
 #include <chrono>
 namespace aurora::legacy {
-// Bounded retry for handler-table resolution. The game fills its registration table during start-up, so an
-// early lookup can legitimately come back empty. A fault is terminal and is never retried.
+
+
 class Retry {
   public:
     using Clock = std::chrono::steady_clock;
     using Time = Clock::time_point;
     static constexpr auto interval = std::chrono::seconds(1);
-    static constexpr unsigned max_table_attempts = 300; // about five minutes of game start-up
+    static constexpr unsigned max_table_attempts = 300;
     bool due(Time now) const noexcept { return !terminal_ && (!scheduled_ || now >= next_); }
     void defer(Time now) noexcept { scheduled_ = true; next_ = now + interval; }
     void ready() noexcept { scheduled_ = false; }
@@ -27,4 +27,4 @@ class Retry {
     unsigned table_failures_ = 0;
     Time next_{};
 };
-} // namespace aurora::legacy
+}

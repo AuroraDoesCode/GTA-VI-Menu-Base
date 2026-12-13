@@ -1,4 +1,4 @@
--- AuroraVI offline vehicle API example. Load explicitly from Lua & scripts.
+
 ui.on_draw(function()
     local v = game.vehicle()
     if v then
@@ -16,6 +16,6 @@ ui.on_draw(function()
     local status, busy, done, failed = game.vehicle_action_status()
     ui.text(status .. " | busy=" .. tostring(busy))
     ui.text("Completed " .. done .. " / failed " .. failed)
-    -- From a deliberate user action on foot in an open area:
-    -- game.spawn_vehicle("<16-digit model key from Vehicles>", false)
+
+
 end)

@@ -1,6 +1,5 @@
--- Historical reference constants only; not verified for current game builds.
--- Source: GTA V Script Hook SDK, enums.h, Alexander Blade 2015-2016.
--- http://dev-c.com
+
+
 local data = {
     eAudioFlag = {
         AudioFlagActivateSwitchWheelAudio = 0,

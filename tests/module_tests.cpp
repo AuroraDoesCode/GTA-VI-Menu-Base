@@ -1,4 +1,4 @@
-#include "natives/module_selection.hpp"
+#include "games/gta_vi/natives/module_selection.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace aurora::native;

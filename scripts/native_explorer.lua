@@ -1,4 +1,4 @@
--- Read-only native reference browser. No runtime native execution.
+
 local query, offset = "", 0
 local page_size = 8
 local selected

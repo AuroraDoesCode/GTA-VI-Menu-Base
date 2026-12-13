@@ -1,5 +1,5 @@
-#include "notifications.hpp"
-#include "notification_layout.hpp"
+#include "core/notifications.hpp"
+#include "ui/notification_layout.hpp"
 #include <cassert>
 #include <iostream>
 using namespace aurora;

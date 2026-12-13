@@ -1,9 +1,9 @@
 #pragma once
 #include <cstdint>
-// Value types used by the generated Enhanced wrappers.
-// Reference: https://github.com/YimMenu/YimMenuV2/blob/enhanced/src/types/script/types.hpp
+
+
 namespace aurora::enhanced {
-// Script vectors occupy three 8-byte slots, one float per slot.
+
 struct ScrVector {
     alignas(8) float x{};
     alignas(8) float y{};
@@ -26,5 +26,5 @@ using Pickup = Object;
 using Blip = std::int32_t;
 using ScrHandle = Entity;
 using Vector3 = ScrVector;
-} // namespace natives
-} // namespace aurora::enhanced
+}
+}

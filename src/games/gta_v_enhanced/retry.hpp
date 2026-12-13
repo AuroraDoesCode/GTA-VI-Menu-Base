@@ -1,7 +1,7 @@
 #pragma once
 #include <chrono>
 namespace aurora::enhanced {
-// Only used after a validated script callback. A fault is terminal, never retried.
+
 class Retry {
 public:
     using Clock=std::chrono::steady_clock;

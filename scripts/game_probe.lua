@@ -1,4 +1,4 @@
--- Snapshot-only: runs on the Lua/UI thread, never invokes engine handlers.
+
 ui.on_draw(function()
     ui.text("Native API: " .. game.status())
     ui.text("Unique candidates: " .. game.native_count())

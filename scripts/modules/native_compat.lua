@@ -1,4 +1,4 @@
--- Metadata only. Does not dispatch to engine natives.
+
 local M = {}
 function M.inspect(name)
     assert(type(name)=='string' and #name<=128, 'expected native reference name')

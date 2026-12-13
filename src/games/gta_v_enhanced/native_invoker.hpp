@@ -1,7 +1,7 @@
 #pragma once
 #include "games/gta_v_enhanced/crossmap.hpp"
 #include "games/gta_v_enhanced/native_types.hpp"
-#include "natives/invoker.hpp"
+#include "core/native_invoker.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -14,35 +14,33 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
-// Enhanced native invoker: crossmap-indexed handler table, call frame and typed dispatch. Header-only and
-// free of Windows dependencies so that the call path is covered by portable tests.
-// Method: https://github.com/YimMenu/YimMenuV2/blob/enhanced/src/game/gta/invoker/Invoker.hpp
-// ABI:    https://github.com/YimMenu/YimMenuV2/blob/enhanced/src/types/script/scrNativeHandler.hpp
+
+
 namespace aurora::enhanced {
-// ABI header handed to the game's native handlers. Observed layout in the reference; semantics unverified.
+
 struct ScriptCallContext {
-    void* result;                           // 0x00
-    std::uint32_t arg_count;                // 0x08
-    std::uint32_t pad0;                     // 0x0C
-    std::uint64_t* args;                    // 0x10
-    std::int32_t vector_count;              // 0x18
-    std::uint32_t pad1;                     // 0x1C
-    ScrVector* vector_targets[4];           // 0x20
-    alignas(16) float vector_sources[4][4]; // 0x40: x, y, z, padding
+    void* result;
+    std::uint32_t arg_count;
+    std::uint32_t pad0;
+    std::uint64_t* args;
+    std::int32_t vector_count;
+    std::uint32_t pad1;
+    ScrVector* vector_targets[4];
+    alignas(16) float vector_sources[4][4];
 };
 static_assert(sizeof(ScriptCallContext) == 0x80 && offsetof(ScriptCallContext, args) == 0x10 &&
               offsetof(ScriptCallContext, vector_count) == 0x18 &&
               offsetof(ScriptCallContext, vector_targets) == 0x20 &&
               offsetof(ScriptCallContext, vector_sources) == 0x40);
 using NativeFn = void (*)(ScriptCallContext*);
-// Executes one handler. The provider installs a guarded implementation; false means the call faulted.
+
 using Dispatch = bool (*)(NativeFn, ScriptCallContext*) noexcept;
 template <class T>
 inline constexpr bool script_arg = (std::is_arithmetic_v<T> && !std::is_floating_point_v<T> &&
                                     sizeof(T) <= 8) ||
                                    std::is_same_v<T, float> || std::is_enum_v<T> || std::is_pointer_v<T> ||
                                    std::is_null_pointer_v<T>;
-// Owns the argument and result storage for exactly one native call.
+
 class CallFrame {
     ScriptCallContext ctx_{};
     alignas(16) std::array<std::uint64_t, 40> args_{};
@@ -67,7 +65,7 @@ class CallFrame {
         args_[ctx_.arg_count++] = cell;
         return true;
     }
-    // Scalars occupy one zero-extended slot. Raw doubles are rejected: script floats are 32-bit.
+
     template <class T> bool push(T value) noexcept {
         static_assert(script_arg<T>, "Unsupported native argument type (doubles and aggregates are rejected)");
         std::uint64_t cell = 0;
@@ -75,7 +73,7 @@ class CallFrame {
             cell = 0;
         } else if constexpr (std::is_pointer_v<T>) {
             cell = reinterpret_cast<std::uintptr_t>(value);
-            // Remember caller-supplied vectors: only these may receive a write-back.
+
             if constexpr (std::is_same_v<std::remove_cv_t<std::remove_pointer_t<T>>, ScrVector>) {
                 if (value) {
                     if (vector_arg_count_ >= vector_args_.size()) {
@@ -107,8 +105,8 @@ class CallFrame {
     const std::array<std::uint64_t, 10>& cells() const noexcept {
         return result_;
     }
-    // Copy vector results to the caller's vectors. Targets must be vectors that were passed in; nothing is
-    // written unless every reported target is acceptable.
+
+
     native::Error fix_vectors() noexcept {
         const auto count = ctx_.vector_count;
         ctx_.vector_count = 0;
@@ -128,7 +126,7 @@ class CallFrame {
         return native::Error::ok;
     }
 };
-// Binary search of the generated, strictly ascending original-hash table. Returns native_total when absent.
+
 constexpr std::size_t lookup_position(std::uint64_t original) noexcept {
     std::size_t low = 0, high = native_lookup.size();
     while (low < high) {
@@ -140,7 +138,7 @@ constexpr std::size_t lookup_position(std::uint64_t original) noexcept {
     }
     return low < native_lookup.size() && native_lookup[low].original == original ? low : native_total;
 }
-// Crossmap index (NativeIndex value) of a reference hash.
+
 constexpr std::optional<std::uint32_t> native_index(std::uint64_t original) noexcept {
     const auto position = lookup_position(original);
     if (position == native_total)
@@ -150,9 +148,8 @@ constexpr std::optional<std::uint32_t> native_index(std::uint64_t original) noex
 struct TableSummary {
     std::size_t total = 0, usable = 0, rejected = 0, shared = 0;
 };
-// Full-size handler table. seed() stores translated hashes, the game's table initializer rewrites them to
-// handler addresses, and classify() records which entries are acceptable. Only the provider's validated
-// script callback may touch it.
+
+
 class NativeTable {
     static inline std::array<std::uint64_t, native_total> entries_{};
     static inline std::array<std::uint64_t, native_total> scratch_{};
@@ -172,8 +169,8 @@ class NativeTable {
     static std::uint64_t entry(std::size_t index) noexcept {
         return index < native_total ? entries_[index] : 0;
     }
-    // Several natives legitimately share one implementation, so `shared` is diagnostic only. Callers that
-    // need uniqueness (the provider's allowlist) must check it separately.
+
+
     template <class Valid> static TableSummary classify(Valid valid) noexcept {
         TableSummary out;
         out.total = native_total;
@@ -214,7 +211,7 @@ class NativeInvoker {
         last_error_.store(error, std::memory_order_relaxed);
         return error;
     }
-    // Gate, dispatch and fault bookkeeping shared by the typed and the raw-cell paths.
+
     static native::Error run(std::size_t index, CallFrame& frame) noexcept {
         if (!frame.valid())
             return finish(native::Error::argument_overflow);
@@ -238,8 +235,8 @@ class NativeInvoker {
     }
 
   public:
-    // Opens the call window on the current thread for the lifetime of the object. Native calls made outside a
-    // window, from another thread or from within a running native are refused without dispatch.
+
+
     class Scope {
         bool owns_;
 
@@ -263,7 +260,7 @@ class NativeInvoker {
     static void set_dispatch(Dispatch dispatch) noexcept {
         dispatch_ = dispatch ? dispatch : &direct_dispatch;
     }
-    // Sticky: set when a handler faults or reports an unsupported vector result.
+
     static bool faulted() noexcept {
         return fault_.load(std::memory_order_acquire);
     }
@@ -297,14 +294,14 @@ class NativeInvoker {
             out.value = frame.template result<Ret>();
         return out;
     }
-    // Typed entry point used by the generated wrappers. A refused or faulted call yields a value-initialized
-    // result; callers that must distinguish it check last_error() or faulted().
+
+
     template <int Index, class Ret, bool FixVectors, class... Args> static Ret invoke(Args&&... args) noexcept {
         auto result = call<Index, Ret, FixVectors>(std::forward<Args>(args)...);
         if constexpr (!std::is_void_v<Ret>)
             return result.value;
     }
-    // Cell-based path for the allowlisted NativePort. Any vector reference is unsupported here and faults.
+
     static native::Error call_cells(std::size_t index, std::span<const std::uint64_t> args,
                                     std::span<std::uint64_t> result) noexcept {
         CallFrame frame;
@@ -320,4 +317,4 @@ class NativeInvoker {
         return error;
     }
 };
-} // namespace aurora::enhanced
+}
