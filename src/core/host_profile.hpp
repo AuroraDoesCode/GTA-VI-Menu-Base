@@ -16,6 +16,8 @@ constexpr Profile profile(GameTarget target) noexcept {
         return {target, L"AuroraVLegacy", L"AuroraVLegacy.Composition", L"Aurora V Legacy", true};
     case GameTarget::GtaVEnhanced:
         return {target, L"AuroraVEnhanced", L"AuroraVEnhanced.Composition", L"Aurora V Enhanced", true};
+    case GameTarget::Rdr2:
+        return {target, L"AuroraRDR2", L"AuroraRDR2.Composition", L"Aurora RDR2", true};
     case GameTarget::GtaVI:
         return {target, L"AuroraVI", L"AuroraVI.Composition", L"AuroraVI Composition", false};
     default:
@@ -32,11 +34,13 @@ constexpr bool matches_process(GameTarget target, std::wstring_view exe) noexcep
     if (exe.empty()) return false;
     const bool legacy = equal_ascii(exe, L"GTA5.exe");
     const bool enhanced = equal_ascii(exe, L"GTA5_Enhanced.exe");
+    const bool rdr2 = equal_ascii(exe, L"RDR2.exe");
     switch (target) {
     case GameTarget::GtaVLegacy: return legacy;
     case GameTarget::GtaVEnhanced: return enhanced;
 
-    case GameTarget::GtaVI: return !legacy && !enhanced;
+    case GameTarget::Rdr2: return rdr2;
+    case GameTarget::GtaVI: return !legacy && !enhanced && !rdr2;
     default: return false;
     }
 }
@@ -46,6 +50,7 @@ constexpr bool matches_window(GameTarget target, std::wstring_view title) noexce
         return equal_ascii(title, L"Grand Theft Auto V") || equal_ascii(title, L"Grand Theft Auto V Legacy");
     case GameTarget::GtaVEnhanced:
         return equal_ascii(title, L"Grand Theft Auto V") || equal_ascii(title, L"Grand Theft Auto V Enhanced");
+    case GameTarget::Rdr2: return equal_ascii(title, L"Red Dead Redemption 2");
     case GameTarget::GtaVI: return startup_config::matches_game_title(title);
     default: return false;
     }
@@ -54,7 +59,7 @@ constexpr bool matches_host(GameTarget target, std::wstring_view exe, std::wstri
     return matches_process(target, exe) && matches_window(target, title);
 }
 constexpr GameTarget detect_host(std::wstring_view exe, std::wstring_view title) noexcept {
-    for (auto target : {GameTarget::GtaVLegacy, GameTarget::GtaVEnhanced, GameTarget::GtaVI})
+    for (auto target : {GameTarget::GtaVLegacy, GameTarget::GtaVEnhanced, GameTarget::Rdr2, GameTarget::GtaVI})
         if (matches_host(target, exe, title)) return target;
     return GameTarget::Unknown;
 }

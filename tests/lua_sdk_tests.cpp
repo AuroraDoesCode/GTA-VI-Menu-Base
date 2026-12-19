@@ -60,6 +60,11 @@ int main() {
         Scripts scripts(root, &game);
         put("sdk.lua", R"lua(
             assert(script.info().api_version == '0.6.1')
+            assert(g_imgui.icon('horse') == utf8.char(0xf6f0))
+            assert(ui.icon('fa-star') == utf8.char(0xf005))
+            assert(g_imgui.icon('not-an-icon') == nil)
+            local icons = g_imgui.icon_names()
+            assert(#icons == 1355 and icons[1] < icons[#icons])
             assert(script.info().name == 'sdk.lua')
             assert(not game.capabilities().player)
             assert(not player.heal())
@@ -78,6 +83,8 @@ int main() {
             end)
             events.on('ready', function()
                 assert(player.get() ~= nil and game.capabilities().writes)
+                assert(player.get().model == 0x3F959856)
+                assert(player.get().model_key == "0x6B13B6B43F959856")
                 assert(player.heal())
                 logger.info('ready fired')
             end)
@@ -109,6 +116,8 @@ int main() {
         require(std::count_if(scripts.logs().begin(), scripts.logs().end(), [](auto& l) { return l.find("isolated event failure") != std::string::npos; }) == 1, "failing event disabled");
         game.state.player_valid = game.state.writes_enabled = game.state.extras_valid = true;
         game.state.ped_low = 1;
+        game.state.model = 0x3F959856u;
+        game.state.vi_model_key = 0x6B13B6B43F959856ULL;
         scripts.tick(); require(logged(scripts, "ready fired") && game.calls == 1, "ready transition");
         game.state.vehicle_valid = true; game.state.vehicle_low = 2; game.state.wanted = 1;
         scripts.tick(); require(logged(scripts, "vehicle entered") && logged(scripts, "wanted changed"), "vehicle and wanted events");

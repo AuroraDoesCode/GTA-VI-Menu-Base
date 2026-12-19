@@ -7,8 +7,8 @@
 #include <optional>
 
 namespace aurora::enhanced::features {
-// Translate individual supported fields only. The existing GamePort retains
-// final authority over request acceptance, freshness, execution and readback.
+
+
 inline std::optional<PlayerAction> health_action(const GameSnapshot& s, int percent) noexcept {
     if (!s.player_valid || !s.writes_enabled || percent < 1 || percent > 100) return {};
     return PlayerAction{ActionKind::HealthPercent, false, float(percent)};

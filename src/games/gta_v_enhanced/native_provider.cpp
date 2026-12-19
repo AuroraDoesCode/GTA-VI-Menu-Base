@@ -158,6 +158,34 @@ CacheResult cache_handlers() noexcept {
 class Port final:public NativePort {
 public:
     uint64_t registered_count() const noexcept override { return cached&&!poisoned?NativeTable::usable_count():0; }
+    bool player_native_available(uint64_t h) const noexcept override { if(!cached||poisoned)return false;auto i=native_index(h);return i&&NativeTable::usable(*i); }
+    std::optional<black_hole::Vec3> black_hole_hit(int handle) noexcept override {
+        if(!black_hole_ready())return {};
+        int32_t hit=0,entity=0;ScrVector at{},normal{};
+        const auto r=NativeInvoker::call<4933,int,true>(handle,&hit,&at,&normal,&entity);
+        if(!r&&r.error==native::Error::backend_fault)poisoned=true;
+        if(!r||r.value!=2||!hit)return {};
+        const black_hole::Vec3 result{at.x,at.y,at.z};
+        return black_hole::finite(result)?std::optional<black_hole::Vec3>{result}:std::nullopt;
+    }
+    auto_drive::Capabilities auto_drive_caps() const noexcept override {
+        if(!(cached&&!poisoned))return {};
+        return v_auto_drive::capabilities([](uint64_t h){auto i=native_index(h);return i&&NativeTable::usable(*i);});
+    }
+    std::optional<auto_drive::Point> auto_drive_node(auto_drive::Point p) noexcept override {
+        if(!auto_drive_caps().destination)return {};
+        ScrVector at{};float heading=0.f;
+        const auto r=NativeInvoker::call<3885,int,true>(p[0],p[1],p[2],&at,&heading,1,3.f,0.f);
+        if(!r&&r.error==native::Error::backend_fault)poisoned=true;
+        if(!r||!r.value)return {};
+        auto_drive::Point result{at.x,at.y,at.z};
+        return auto_drive::valid_point(result)?std::optional<auto_drive::Point>{result}:std::nullopt;
+    }
+    bool black_hole_ready() const noexcept override {
+        if(!(cached&&!poisoned)) return false;
+        for(auto h:v_black_hole::required){if(h==v_black_hole::h::explode||h==v_black_hole::h::entity_model||h==v_black_hole::h::static_entity||h==v_black_hole::h::set_health||h==v_black_hole::h::set_engine||h==v_black_hole::h::attached_to||h==v_black_hole::h::ped_vehicle||h==v_black_hole::h::project||h==v_black_hole::h::closest_object||h==v_black_hole::h::last_vehicle||h==v_black_hole::h::vehicle_blip)continue;const auto i=native_index(h);if(!i||!NativeTable::usable(*i))return false;}
+        return true;
+    }
     std::optional<Cells> invoke(uint64_t h,std::initializer_list<uint64_t> a,unsigned cells) noexcept override {
         if(poisoned||!cached||a.size()>16||cells<1||cells>3)return {};
         const auto index=native_index(h);
@@ -169,13 +197,6 @@ public:
         return Cells{result[0],result[1],result[2]};
     }
 };
-bool offline_session_confirmed() noexcept {
-    if (!cached || poisoned) return false;
-    NativeInvoker::Scope window;
-    if (!window.active()) return false;
-    Port port;
-    return story_mode(port);
-}
 constexpr uint32_t joaat(const char* s) noexcept {uint32_t h=0;while(*s){h+=static_cast<unsigned char>(*s++);h+=h<<10;h^=h>>6;}h+=h<<3;h^=h>>11;h+=h<<15;return h;}
 
 
@@ -202,7 +223,7 @@ DWORD GuardedCall1(uint64_t* stack,uint64_t** globals,void* program,void* ctx, u
 }
 int vm_hook(uint64_t* stack,uint64_t** globals,void* program,void* ctx) {
     if(running&&!poisoned){
-        if(!vm_seen.exchange(true))report("Enhanced: first VM callback observed; waiting for validated story context");
+        if(!vm_seen.exchange(true))report("Enhanced: first VM callback observed; waiting for validated script context");
         if(story_context(program,ctx)&&!callback_busy.test_and_set(std::memory_order_acquire)){
             if(running&&!poisoned){
                 if(!story_seen.exchange(true))report("Enhanced: first validated main_persistent context");
@@ -211,7 +232,7 @@ int vm_hook(uint64_t* stack,uint64_t** globals,void* program,void* ctx) {
                     if(!cached){
                         switch(cache_handlers()){
                         case CacheResult::Ready:
-                            report("Enhanced: native handlers validated; sampling offline player");break;
+                            report("Enhanced: native handlers validated; sampling player");break;
                         case CacheResult::Unresolved:
                             if(retry.unresolved_table(now)){
                                 bridge.waiting("Enhanced handler validation unresolved; retrying in 1s");
@@ -243,7 +264,7 @@ int vm_hook(uint64_t* stack,uint64_t** globals,void* program,void* ctx) {
     if (running && cached && !poisoned && patch_manager.has_enabled_patches()) {
         enhanced::script::ProgramView view{};
         uint32_t script_hash = 0;
-        if (read_at(reinterpret_cast<uintptr_t>(program) + 0x58, script_hash) && patch_manager.has_enabled_patch_for(script_hash) && offline_session_confirmed() && script_program_view(program, view)) patch_token = patch_manager.on_vm_enter(view);
+        if (read_at(reinterpret_cast<uintptr_t>(program) + 0x58, script_hash) && patch_manager.has_enabled_patch_for(script_hash) && script_program_view(program, view)) patch_token = patch_manager.on_vm_enter(view);
     }
     DWORD result = GuardedCall1(stack,globals,program,ctx, patch_token, patch_manager);
     return result;
@@ -254,7 +275,7 @@ void initialise_enhanced_game_bridge(const char* mode,void (*log)(const char*) n
     std::lock_guard lock(install_mutex);logger=log;
     if(vm_target||running||poisoned)return;
     const auto selected=parse_mode(mode?mode:"off");
-    if(selected==Mode::Off){bridge.start(false,selected,"Enhanced disabled; set explicit offline game_mode.txt to enable experimental native probe");report("Enhanced: disabled by configuration; no native calls");return;}
+    if(selected==Mode::Off){bridge.start(false,selected,"Enhanced disabled; configure game_mode.txt to enable experimental native probe");report("Enhanced: disabled by configuration; no native calls");return;}
     if(!find_image()){bridge.start(false,selected,"Enhanced image validation failed");report("Enhanced: executable validation failed");return;}
     constexpr unsigned char init_sig[]={0xeb,0x2a,0x0f,0x1f,0x40,0x00,0x48,0x8b,0x54,0x17,0x10};
     constexpr unsigned char vm_sig[]={0x49,0x63,0x41,0x1c};

@@ -6,7 +6,7 @@
 #include <thread>
 namespace aurora::native {
 enum class Error { ok, disabled, wrong_thread, argument_overflow, unknown_hash, backend_fault, reentrant };
-// Stable diagnostic labels; does not change dispatch or error handling.
+
 constexpr const char* error_name(Error error) noexcept {
     switch (error) {
     case Error::ok: return "ok";

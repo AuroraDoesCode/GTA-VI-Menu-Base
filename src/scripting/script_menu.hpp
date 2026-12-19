@@ -136,6 +136,27 @@ function methods:trigger()
     n.fn()
     return true
 end
+function methods:get_menu_name() return node(self).title end
+function methods:set_menu_name(title) self:set_label(title) end
+function methods:add_category(title) return self:list(title) end
+function methods:add_group(title) return self:group(title) end
+function methods:add_collapsing_header(title) return self:list(title) end
+function methods:find_submenu(title)
+    for _,child in ipairs(node(self).children) do
+        if container(child) and child.title==title then return child.ref end
+    end
+end
+function methods:find_group(title)
+    for _,child in ipairs(node(self).children) do
+        if child.kind=='group' and child.title==title then return child.ref end
+    end
+end
+function methods:find_category(title)
+    for _,child in ipairs(node(self).children) do
+        if child.kind=='list' and child.title==title then return child.ref end
+    end
+end
+function methods:get_submenu(title) return self:find_submenu(title) end
 local root = new_node(nil, 'root', 'Script menu')
 menu = {my_root = function() return root end}
 
@@ -145,7 +166,7 @@ local function render(n)
         if n.kind ~= 'root' then text(n.title .. ' (disabled)') end
         return
     end
-    -- The hidden ImGui identifier survives renaming or hiding adjacent controls.
+
     local id = n.title .. '###aurora_menu_' .. n.id
     if container(n) then
         if n.kind == 'list' then
@@ -154,7 +175,7 @@ local function render(n)
         elseif n.kind == 'group' then
             heading(n.title)
         end
-        -- Snapshot references: removals during callbacks do not skip siblings.
+
         local children = {table.unpack(n.children)}
         for _,child in ipairs(children) do render(child) end
     elseif n.kind == 'label' then text(n.title)

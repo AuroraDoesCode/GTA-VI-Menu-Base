@@ -3,7 +3,7 @@
 #include <array>
 
 namespace aurora::ui {
-// Presentation only. Do not use these labels as authorization or action gates.
+
 enum class ReportState { Reported, NoData, NotReported, Busy, LocalOnly, NotImplemented };
 struct CapabilityRow { const char* label; ReportState state; };
 constexpr const char* report_state_label(ReportState state) noexcept {
@@ -41,7 +41,7 @@ constexpr auto capability_report(const GameSnapshot& s, const StatsSnapshot& sta
         CapabilityRow{"Animation stop", reported(s.animation_stop_available)}
     };
 }
-// Applies specifically to the current GTA VI catalogue pages, not other editions.
+
 inline constexpr std::array vi_catalogue_scope{
     CapabilityRow{"Saved garage appearance profiles", ReportState::LocalOnly},
     CapabilityRow{"Wardrobe catalogue", ReportState::LocalOnly},

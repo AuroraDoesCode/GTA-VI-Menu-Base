@@ -1,5 +1,5 @@
-// Approximate map X/Y from GTA VI Landmarks Data (CC BY 4.0); see THIRD_PARTY.md.
-// Same row order as locations in reference_labels.inc; no verified altitude.
+
+
 inline constexpr MapPosition location_positions[] = {
     {-3450.300000f, 5626.200000f},
     {-4182.400000f, 3961.500000f},

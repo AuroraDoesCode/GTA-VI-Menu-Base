@@ -4,6 +4,9 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
         return s.writes_enabled && native::extra_available(s.player_extra_mask, kind);
     };
     const auto submit = [&](PlayerAction action) {
+        if (action.kind == ActionKind::TimeScale) speed_hold_toggle_.select(false);
+        if (action.kind == ActionKind::SetWeather || action.kind == ActionKind::ResetWeather) weather_hold_toggle_.select(false);
+        if (action.kind == ActionKind::ResetWeather) weather_cycle_=false;
         player_request_status_ = game_->request_player_action(action) ? "Request queued" : "Request rejected";
         if (std::string_view(player_request_status_) == "Request rejected")
             notices().push("World request refused", NoticeTone::Warning);
@@ -12,7 +15,7 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
     if (s.clock_valid) std::snprintf(clock, sizeof(clock), "%02d:%02d", s.clock_hour, s.clock_minute);
     std::snprintf(speed, sizeof(speed), "%.2fx", world_speed_);
     metric_pair("GAME CLOCK", clock, "SELECTED SPEED", speed, accent);
-    section("Environment profiles", "Load a preset into the controls below, then apply individual settings or the complete profile.");
+    if(ImGui::CollapsingHeader("Environment profiles")) {
     if (ImGui::Combo("Profile",&environment_preset_,"Daylight\0Sunset\0Night\0Storm\0Saved\0")) {
         switch(environment_preset_) {
         case 0: world_hour_=12; world_minute_=0; world_weather_=0; world_speed_=1.f; break;
@@ -27,14 +30,16 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
         prefs_.saved_world_speed=world_speed_; store_preferences();
     }
     const bool profile_ready = s.player_valid && available(ActionKind::SetClock) &&
-        available(ActionKind::SetWeather) && available(ActionKind::TimeScale) && !s.hold_weather && !s.hold_speed;
+        available(ActionKind::SetWeather) && available(ActionKind::TimeScale) && !s.hold_weather && !s.hold_speed && !weather_hold_toggle_.selected && !speed_hold_toggle_.selected;
     const auto restore_speed_kind = s.hold_speed ? ActionKind::HoldSpeed : ActionKind::TimeScale;
     const auto restore_weather_kind = s.hold_weather ? ActionKind::HoldWeather : ActionKind::ResetWeather;
     const bool restore_ready = s.player_valid && available(ActionKind::PauseClock) &&
         available(restore_speed_kind) && available(restore_weather_kind);
-    // Each action keeps the existing interface's validation. Requests are not a transaction.
+
     const auto submit_profile = [&](const std::array<PlayerAction,3>& requests) {
         weather_cycle_=false;
+        weather_hold_toggle_.select(false);
+        speed_hold_toggle_.select(false);
         int accepted=0;
         for (const auto& request : requests) if (game_->request_player_action(request)) ++accepted;
         player_request_status_ = accepted==3 ? "3 world requests queued" : accepted==0 ? "World requests rejected" : "World profile partially queued";
@@ -53,7 +58,8 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
             PlayerAction{restore_weather_kind,false}});
     }
     ImGui::EndDisabled();
-    note("Profile requests are queued separately; a queued request is not proof of a successful visible change.");
+    note("Profile actions are queued individually.");
+    }
     panels("world_panels", [&] {
         section("Time of day");
         ImGui::BeginDisabled(!available(ActionKind::SetClock));
@@ -89,10 +95,11 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
         if (available(ActionKind::TimeScale) && !s.hold_speed &&
             (slow_clicked || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_F8,false)))) slow_motion();
         ImGui::EndDisabled();
-        note("F8 works when the World menu has keyboard focus; switches the selected speed between 0.25x and 1x.");
-        toggle_row("hold_speed", "Maintain speed", "Reapply selected scale once per second; off resets to 1x", s.hold_speed,
-                   available(ActionKind::HoldSpeed), [&](bool v) { submit({ActionKind::HoldSpeed,v,world_speed_}); });
-        note("Apply speed is one-shot; maintaining speed may interfere with missions.");
+        if(ImGui::IsItemHovered())ImGui::SetTooltip("F8 with World focused: 0.25x / 1x.");
+        toggle_row("hold_speed", "Maintain speed", "Reapply selected scale once per second; off resets to 1x", speed_hold_toggle_.selected,
+                   available(ActionKind::HoldSpeed) || speed_hold_toggle_.explicit_choice, [&](bool v) { selected_hold_speed_=world_speed_; speed_hold_toggle_.select(v); });
+        if (speed_hold_toggle_.pending()) note("Speed hold selection retained; awaiting gameplay/readback.");
+        if(speed_hold_toggle_.selected)note("Disable before missions.");
     }, [&] {
         section("Weather");
         ImGui::BeginDisabled(!available(ActionKind::SetWeather));
@@ -104,34 +111,29 @@ void Dashboard::draw_world(const GameSnapshot& s, ImU32 accent) {
         ImGui::BeginDisabled(!available(ActionKind::ResetWeather));
         if (ImGui::Button("Return weather to game", {-1, 0})) submit({ActionKind::ResetWeather});
         ImGui::EndDisabled();
-        toggle_row("hold_weather", "Maintain weather", "Reapply selected preset once per second; off returns control", s.hold_weather,
-                   available(ActionKind::HoldWeather), [&](bool v) { submit({ActionKind::HoldWeather,v,float(world_weather_)}); });
-        const bool cycle_available=visible_ && game_->identity().target==GameTarget::GtaVI &&
-            available(ActionKind::SetWeather) && s.player_valid && !s.hold_weather;
-        if (!cycle_available) weather_cycle_=false;
+        toggle_row("hold_weather", "Maintain weather", "Reapply selected preset once per second; off returns control", weather_hold_toggle_.selected,
+                   available(ActionKind::HoldWeather) || weather_hold_toggle_.explicit_choice, [&](bool v) { selected_hold_weather_=float(world_weather_); weather_hold_toggle_.select(v); });
+        if (weather_hold_toggle_.pending()) note("Weather hold selection retained; awaiting gameplay/readback.");
+        const bool cycle_available=game_->identity().target==GameTarget::GtaVI &&
+            available(ActionKind::SetWeather) && s.player_valid && !s.hold_weather && !weather_hold_toggle_.selected;
         const auto cycle_next = [&] {
             const int next=(world_weather_+1)%int(std::size(native::weather_labels));
             if (game_->request_player_action({ActionKind::SetWeather,false,float(next)})) {
                 world_weather_=next;
                 player_request_status_="Weather request queued";
             } else {
-                weather_cycle_=false;
                 player_request_status_="Weather request rejected";
-                notices().push("Weather cycle stopped: request refused",NoticeTone::Warning);
+                notices().push("Weather request refused; cycle selection retained",NoticeTone::Warning);
             }
         };
         ImGui::BeginDisabled(!cycle_available);
         if (ImGui::Button("Next weather",{-1,0})) { cycle_next(); next_weather_=std::chrono::steady_clock::now()+std::chrono::seconds(weather_cycle_seconds_); }
         if (ImGui::SliderInt("Cycle interval (seconds)",&weather_cycle_seconds_,10,120))
             next_weather_=std::chrono::steady_clock::now()+std::chrono::seconds(weather_cycle_seconds_);
-        if (ImGui::Checkbox("Cycle weather while World is open",&weather_cycle_))
-            next_weather_=std::chrono::steady_clock::now()+std::chrono::seconds(weather_cycle_seconds_);
         ImGui::EndDisabled();
-        if (weather_cycle_ && std::chrono::steady_clock::now()>=next_weather_) {
-            cycle_next();
+        if (ImGui::Checkbox("Cycle weather until disabled",&weather_cycle_))
             next_weather_=std::chrono::steady_clock::now()+std::chrono::seconds(weather_cycle_seconds_);
-        }
-        note("Cycle stops when World closes, weather hold is enabled, or the request is refused. It does not confirm the visible weather effect.");
+        if(weather_cycle_)note("Cycles with menu closed; pauses during weather hold or unavailable gameplay.");
         section("Rain intensity");
         ImGui::BeginDisabled(!available(ActionKind::SetRain));
         stepper("rain", "Rain intensity", world_rain_, 0.f, 1.f, .25f, "%.2f");

@@ -1,0 +1,145 @@
+Chapter 1 | Prologue | 0xb5ddd565 | INT_PROLO
+Chapter 1 | Gone Fishing | 0x72e73a29 | INT_CHASE
+Chapter 1 | Gear Up | 0xfd01a51a | FT_AMUCO
+Chapter 1 | Just a Scratch | 0xcd3c3c04 | FT_KMODSHP
+Chapter 1 | Lab Fees | 0xc287757f | COM_KBOS_SHOP
+Chapter 1 | Unwanted Attention | 0x4d27c0b1 | COM_KBOS_COLAT
+Chapter 1 | Hey Arnold! | 0xb4a14a2f | COM_KBOS_RADR
+Chapter 1 | Pipework | 0x232799fc | COM_KBOS_NEIGHB
+Chapter 1 | Feng Shui | 0xe01162b1 | COM_SFH_MVFN
+Chapter 1 | Coming Home | 0x541853b2 | INT_PRISO
+Chapter 1 | Buck Me | 0x6af44ae3 | INT_BANK
+Chapter 1 | Clean Up After Donnie | 0x4b79e4dd | CTI_PIL_RD_BC_PARENT
+Chapter 1 | Down to Earth | 0x15aa1361 | COM_KBOS_PLNDATE
+Chapter 1 | Clear Skies | 0xd8fde5e2 | INT_PLNSH
+Chapter 1 | Day Release | 0x7937ee84 | BIL_FUN
+Chapter 1 | Swamped | 0xe991e78d | INT_AIR
+Chapter 1 | Don Gone | 0x78bc8dd8 | COM_KBOS_CLEAN
+Chapter 1 | Recalibration | 0x420623af | HO_PAR_KEYCO
+Chapter 1 | Tourist Trap | 0x92e4b039 | BIL_PICK
+Chapter 1 | Home Sweet Home | 0xe1986541 | BIL_HOUSE
+Chapter 1 | Discharge Time | 0x1e1804f6 | BIL_WHEEL
+Chapter 2 | What's in the Bag? | 0x2ac6bea2 | MTL_WAKE
+Chapter 3 | Car Service | 0x6a131547 | robbergetawaydriverprep
+Chapter 2 | Just Moved In | 0x145c5b23 | FT_MOTEL_SHOP
+Chapter 2 | Girls' Trip | 0x3401d520 | MTL_DRIVE
+Chapter 2 | Moses | 0xa6ba36fb | COM_MECH_INTR
+Chapter 2 | Daily Driver | 0xbcb712d0 | CTI_MECH_STFC
+Chapter 2 | Slam Dunk | 0x12a06bc0 | MTL_PAIN
+Chapter 2 | Breakfast Run | 0x9a376125 | MTL_MONT
+Chapter 2 | Coffee Break | 0x2c9251ad | HO_PAR_FRINT
+Chapter 2 | Afternoon Delight | 0xf7fabd00 | MTL_CONT
+Chapter 2 | Thrillbillies | 0x8b52c44c | MTL_MUD
+Chapter 2 | Twist Wrist, Smash, Grab | 0xf88ecfb8 | CSC_DRT_CNVY
+Chapter 2 | Checking Out | 0x0b496285 | BIL_MOTEL
+Chapter 2 | Welcome to Vice City | 0x93c25f1f | CLB_MEET
+Chapter 3 | Dealer's Choice | 0x098c0329 | CLB_DEAL
+Chapter 3 | Meet the Heders | 0x87478ab6 | ROB_VEH
+Chapter 3 | Dubious Provenance | 0x5ec51e5b | ANT_SRCH
+Chapter 3 | Dubious Provenance | 0x22b017c9 | ANT_CHASE
+Chapter 3 | Mami Knows Best | 0x557d0eb1 | CSC_MOM_FLIP
+Other / Story | South Leonida Real Estate | 0xfedf9406 | CSC_MOM_MSEVN
+Chapter 3 | Tyrone | 0xda75f60c | COM_DEAL_INTR
+Chapter 3 | Here, Kitty Kitty | 0x04914e8d | COM_DLR_MISS
+Chapter 3 | Take Out Kitty Litter | 0x2fc90815 | AO_DEAL_T_SYNTH
+Other / Story | Spin on This | 0x11609837 | COM_DLR_COOK
+Chapter 3 | Car Service | 0x6a131547 | COM_ROB_DRIVEPREP
+Chapter 3 | Top Billing | 0x6bda3a96 | CLB_SCUFF
+Chapter 3 | Boobie Time | 0xc00be7f1 | COM_CBO_CBINT
+Chapter 3 | First Impressions | 0x359b4f78 | ROB_DRIVE
+Chapter 3 | Caught Slipping | 0x0cb10ef9 | BIL_RED
+Chapter 3 | Crosstown Traffic | 0xb87825f4 | ROB_BOAT_J
+Chapter 3 | Credit Check | 0x91b50d5d | ROB_BANK
+Chapter 3 | Clonin' Keys, Makin' Gs | 0xdcf9647d | CTI_SHOW_HATH
+Chapter 3 | Randy's Wish List | 0x17a0e182 | AO_SHOW_L_EXP
+Other / Story | Delivery Day | 0x4fa9b1f3 | COM_SHOW_TRAILER
+Chapter 3 | Sinfrontera National Bank | 0x6cd2eb87 | BAN_SETUP
+Chapter 3 | Security Expert | 0x5288aa0f | BAN_RESCU
+Chapter 3 | Ride or Die | 0xedfb7f73 | CLB_STEAL
+Chapter 3 | Company Property | 0xee41dcf6 | BAN_EXPLO
+Chapter 3 | The Missing Link | 0xb9f57af0 | BAN_CARTE
+Chapter 3 | Safe Word | 0x2b2ca2c9 | BAN_SAFE
+Chapter 3 | Cooties | 0x3a73c1ad | CLB_VIDEO
+Chapter 3 | Bricked Up | 0x4049d28b | CLB_TOWER
+Chapter 3 | Hidden Charges | 0x373641d7 | FT_BAN_DISTR
+Chapter 3 | The Cartel Heist | 0x73e0c081 | BAN_FINAL
+Chapter 4 | Ocean Beach | 0x3cbe07f9 | MNY_HOTEL
+Chapter 5 | Another Life | 0x7f9be28b | SFH_TAXI
+Chapter 4 | Company Cars | 0x2e193303 | MNY_CAR
+Chapter 4 | Lawyer Up | 0x41183694 | CSC_DIG_DATA
+Chapter 4 | Party Hard | 0xcf4876ea | MNY_PARTY
+Chapter 4 | Heavy Lifting | 0x3e3771a3 | AIR_TAIL
+Chapter 4 | Photo/Shoot | 0x21734ac6 | CLB_HELI
+Chapter 4 | Making Gainz | 0x931fa321 | AIR_TRAIN
+Chapter 4 | Watch It | 0x54e02ca3 | CLB_PROMO
+Chapter 4 | Cash Injections | 0xa2845437 | AIR_BEACH
+Chapter 4 | Amateur Hour | 0x6fb30a0f | AIR_BUS
+Chapter 4 | Dirty Work | 0x733cdc85 | AIR_GANG
+Chapter 4 | Too Much Baggage | 0x274a038c | AIR_SCOPE
+Chapter 4 | Adventures in Babysitting | 0xc734c960 | MNY_ESCRT
+Chapter 4 | Fresh Evidence | 0x8035bc3a | CLB_EVI
+Chapter 4 | Power Play | 0x99a94129 | AIR_TRUCK
+Chapter 4 | Child's Play | 0x50d5cf7b | MNY_KIDNP
+Chapter 4 | Headliners | 0xda8b7054 | CLB_PARTY
+Chapter 4 | Close Surveillance | 0x16966c32 | AIR_DRONE
+Chapter 4 | Delivery Method | 0x41a9f97b | AIR_HACK
+Chapter 4 | Team Building | 0x09c642ee | AIR_RECRU
+Chapter 4 | Fully Catered | 0xa06a51d6 | AIR_CATER
+Chapter 4 | VCIA Takedown | 0x974213cc | AIR_FINAL
+Chapter 5 | Sunset | 0x61184e47 | ROB_DEATH
+Chapter 5 | Starting From Zero | 0xfd559ac6 | BIL_CONFR
+Chapter 5 | Bird in the Hand | 0x1ad09e00 | COA_HELIS
+Chapter 5 | Taking Liberties | 0x8bbf08b3 | BIL_BOSS
+Chapter 5 | VC Baby | 0x9e9018e1 | BIL_PREG
+Chapter 5 | Doggie Bag | 0xa71512e5 | COA_DOG
+Chapter 5 | Operation Savage Glory | 0x91247c37 | COA_SHIP
+Chapter 5 | Protective Custody | 0xee3186af | BIL_PRECI
+Chapter 5 | The End of the Road | 0x8f03f4f9 | BIL_PENT
+Chapter 3 | Dubious Provenance | 0x981ef5ac | ANT_RECOV
+Chapter 3 | Dubious Provenance | 0x6d82eda9 | ANT_INTRO
+Chapter 5 | Honest Abe | 0xe257dd3c | BIL_LAW
+Chapter 1 | Island Dreams | 0x1689ef4b | CSC_TRH_CHART
+Chapter 5 | The End of the Road | 0x8f03f4f9 | BIL_PENT_M_MENDEZ
+Chapter 5 | The End of the Road | 0x8f03f4f9 | BIL_PENT_B_BRIAN
+Chapter 2 | Play Nurse | 0x0bb76a92 | MTL_CHECK_LOW_REL
+Chapter 2 | Play Nurse | 0x0bb76a92 | MTL_CHECK_HIGH_REL
+Other / Story | Donnie's Drop | 0x4b79e4dd | RecoverDropTipShackDonnieAlive
+Other / Story | Donnie's Drop | 0x4b79e4dd | RecoverDropTipShackDonnieDeadUnknown
+Other / Story | Prologue | 0xf024c932 | INT_CRED
+Chapter 4 | Fully Catered | 0xa06a51d6 | AIR_CATER_DHF
+Chapter 4 | Fully Catered | 0xa06a51d6 | AIR_CATER_DHP
+Chapter 4 | Fully Catered | 0xa06a51d6 | AIR_CATER_DHS
+Chapter 4 | VCIA Takedown | 0x974213cc | AIR_FINAL_DATA_HACK_FAILED
+Chapter 4 | VCIA Takedown | 0x974213cc | AIR_FINAL_DATA_HACK_PASSED
+Chapter 3 | Dubious Provenance | 0x22b017c9 | ANT_CHASE_AUTOLAUNCH
+Chapter 2 | Checking Out | 0x0b496285 | BIL_MOTEL_NON_VIOLENT
+Chapter 2 | Checking Out | 0x0b496285 | BIL_MOTEL_VIOLENT
+Chapter 1 | Tourist Trap | 0x92e4b039 | BIL_PICK_DAY_TIME_START
+Chapter 1 | Tourist Trap | 0x92e4b039 | BIL_PICK_NIGHT_TIME_START
+Chapter 1 | Gear Up | 0xfd01a51a | FT_AMUCO_FIRST_INTERACTION
+Chapter 1 | Gear Up | 0xfd01a51a | FT_AMUCO_SECOND_INTERACTION
+Chapter 1 | Just a Scratch | 0xcd3c3c04 | FT_KMODSHP_FIRST
+Chapter 1 | Just a Scratch | 0xcd3c3c04 | FT_KMODSHP_SECOND
+Chapter 1 | Coming Home | 0x541853b2 | INT_PRISO_TRIGGER_EARLY
+Chapter 1 | Coming Home | 0x541853b2 | INT_PRISO_TRIGGER_LATE
+Chapter 4 | Child's Play | 0x50d5cf7b | MNY_KIDNP_AUTO-LAUNCH
+Chapter 3 | Dubious Provenance | 0x6d82eda9 | ANT_INTRO_APARTMENT
+Chapter 3 | Dubious Provenance | 0x6d82eda9 | ANT_INTRO_STORAGE
+Chapter 1 | Building a Life | 0x0fd9b621 | COM_SFH_FLTPK
+Chapter 4 | Blood Sweat and Gear | 0x0e59c2c1 | COM_UP_BBWOR
+Chapter 3 | Crosstown Traffic | 0xb87825f4 | ROB_BOAT_L_LUCIA
+Chapter 2 | Overnight Charges | 0xe5de4b4d | UP_MLSPM
+Chapter 2 | Overnight Charges | 0x9d45afc5 | UP_MLSPM_CONFRONT
+Chapter 5 | The End of the Road | 0x6b93258a | FIN_CONT
+Chapter 3 | Dubious Provenance | 0x7ddded1a | ANT_GIVE
+Chapter 2 | Behind on Payments | 0xdf07eb65 | FT_UP_MMRENT
+Chapter 2 | Behind on Payments | 0xdf07eb65 | FT_UP_MMRENT_MANAGER_INITIAL
+Chapter 2 | Behind on Payments | 0xdf07eb65 | FT_UP_MMRENT_MANAGER_CONFRONTED
+Chapter 2 | Behind on Payments | 0xdf07eb65 | FT_UP_MMRENT_MANAGER_LATE_NO_COPS
+Chapter 2 | Behind on Payments | 0xdf07eb65 | FT_UP_MMRENT_MANAGER_LATE_COPS
+Chapter 3 | Hidden Charges | 0x6bf5fc36 | BAN_PKBMB
+Chapter 1 | Down to Earth | 0x15aa1361 | COM_KBOS_PLNDATE_PLANE_N_DINNER_DATE
+Chapter 3 | Crosstown Traffic | 0xb87825f4 | ROB_BOAT_J_JASON
+Chapter 5 | The End of the Road | 0xde343eee | BIL_FINALE_M
+Chapter 5 | The End of the Road | 0xde343eee | BIL_FINAL_B
+Chapter 4 | Ocean Beach | 0x3cbe07f9 | MNY_HOTEL_AUTOLAUNCH

@@ -103,6 +103,7 @@ int main(){
     Fake readiness;Backend wait;wait.start(true,Mode::ReadOnly);readiness.switching=true;wait.tick(readiness);check(!wait.snapshot().player_valid);
     wait.waiting("Retry pending");check(std::string_view(wait.snapshot().status)=="Retry pending");
     readiness.switching=false;wait.tick(readiness);check(wait.snapshot().player_valid&&readiness.writes==0);
+    check(std::string_view(wait.snapshot().status)=="Player ready (read-only)");
     wait.stop("Native fault");wait.start(true,Mode::Vehicle);wait.waiting("Retry pending");wait.tick(readiness);wait.stop();
     check(std::string_view(wait.snapshot().status)=="Native fault"&&!wait.snapshot().player_valid&&readiness.writes==0);
 
@@ -125,6 +126,7 @@ int main(){
     check(b.snapshot().player_valid&&b.snapshot().vehicle_valid&&!b.snapshot().writes_enabled&&b.snapshot().health==150&&b.snapshot().x==1&&b.snapshot().y==2&&b.snapshot().z==3);
     check(!b.request_player_action({ActionKind::Heal})&&!b.request_vehicle_action({VehicleKind::Repair})&&n.writes==0);
     b.start(true,Mode::Vehicle);b.tick(n);check(b.snapshot().writes_enabled&&b.snapshot().vehicle_controls);
+    check(std::string_view(b.snapshot().status)=="Player ready");
     check(b.request_player_action({ActionKind::Heal}));b.tick(n);check(n.hp==200&&b.snapshot().action_completed==1);
     check(b.request_player_action({ActionKind::God,true}));b.tick(n);check(n.god);
     check(b.request_player_action({ActionKind::Visible,false}));b.tick(n);check(!n.visible);
@@ -134,6 +136,7 @@ int main(){
     check(b.request_vehicle_action({VehicleKind::Wash}));b.tick(n);check(n.dirt==0);
     check(!b.request_vehicle_action({VehicleKind::Spawn})&&!b.request_weapon_grant_all()&&!b.request_player_action({ActionKind::SetClock,false,24,0}));
     check(b.request_player_action({ActionKind::Heal}));n.online=true;int w=n.writes;b.tick(n);check(!b.snapshot().player_valid&&n.writes==w&&!b.request_player_action({ActionKind::Heal}));
+    check(std::string_view(b.snapshot().status)=="Session check failed; gameplay blocked");
     n.online=false;n.unknown=true;b.tick(n);check(!b.snapshot().player_valid);n.unknown=false;b.tick(n);
     check(b.request_player_action({ActionKind::Heal}));n.ped=12;b.tick(n);check(n.writes==w);
     n.driver=false;b.tick(n);check(!b.snapshot().vehicle_controls&&!b.request_vehicle_action({VehicleKind::Repair}));

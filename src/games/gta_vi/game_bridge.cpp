@@ -1,27 +1,47 @@
 #include "games/gta_vi/entry.hpp"
+#include "core/feature_feedback.hpp"
+#include "games/gta_vi/natives/black_hole.hpp"
+#include "games/gta_vi/natives/custom_underglow.hpp"
+#include "games/gta_vi/natives/sample_cadence.hpp"
+#include "games/gta_vi/natives/auto_drive.hpp"
+#include "games/gta_vi/natives/teleport.hpp"
+#include "games/gta_vi/natives/live_wardrobe_win.hpp"
+#include "games/gta_vi/catalogues/appearance_reference.hpp"
+#include <mutex>
 #include "core/speedometer_feed.hpp"
 #include "games/gta_vi/natives/resolver.hpp"
 #include "games/gta_vi/natives/module_selection.hpp"
 #include "games/gta_vi/natives/vehicle_actions.hpp"
 #include "games/gta_vi/natives/vehicle_tracker_readback.hpp"
+#include "games/gta_vi/natives/vehicle_tracker_watch.hpp"
 #include "games/gta_vi/natives/vehicle_neon.hpp"
+#include "games/gta_vi/features/vehicle/neon_follow.hpp"
+#include "games/gta_vi/features/vehicle/tuning.hpp"
 #include "games/gta_vi/natives/tracker_presets.hpp"
-#include "core/vehicle_catalog.hpp"
+#include "games/gta_vi/catalogues/vehicle_models.hpp"
 #include "games/gta_vi/natives/stat_actions.hpp"
 #include "games/gta_vi/features/weapons/live_inventory.hpp"
+#include "games/gta_vi/features/inventory/item_transaction.hpp"
 #ifdef AURORA_INDEPENDENT_DLL
-#include "games/gta_vi/natives/vehicle_spawn_win.hpp"
+#include "games/gta_vi/features/inventory/item_transaction_win.hpp"
+#include "games/gta_vi/features/inventory/banking_win.hpp"
+#include "games/gta_vi/catalogues/character_models.hpp"
+#endif
+#ifdef AURORA_INDEPENDENT_DLL
+#include "games/gta_vi/natives/entity_spawn_win.hpp"
 #endif
 #ifdef AURORA_INDEPENDENT_DLL
 #include <MinHook.h>
 #endif
 #include <Windows.h>
+#include <Xinput.h>
 #ifdef _WIN32
 #include <intrin.h>
 #endif
 #include <TlHelp32.h>
 #include <atomic>
 #include <cstdio>
+#include <cctype>
 #include <cwchar>
 #include <cstring>
 #include <vector>
@@ -37,7 +57,7 @@ std::atomic<std::uint64_t> count{0}, ambiguous{0};
 SRWLOCK sample_lock = SRWLOCK_INIT;
 GameSnapshot last_sample{};
 ULONGLONG sample_time = 0;
-// Protected by sample_lock; independent of the 250 ms gameplay snapshot.
+
 SpeedometerFeed speedometer_feed{};
 std::atomic_bool speedometer_requested{false};
 std::atomic_bool enabled{false}, writes{false};
@@ -56,6 +76,31 @@ std::uint64_t stat_owner_lo = 0, stat_owner_hi = 0;
 
 namespace LiveWeapon = ::aurora::vi::weapons::live_inventory;
 using Handler = void (*)(native::Context*);
+std::mutex wardrobe_mutex;
+vi::wardrobe::Controller wardrobe_controller;
+vi::wardrobe::Engine wardrobe_engine;
+Handler wardrobe_wear_handler=nullptr;
+std::mutex black_hole_mutex;
+vi_black_hole::Controller black_hole_controller;
+std::atomic_bool black_hole_ready{false};
+std::array<Handler,vi_black_hole::required.size()> black_hole_handlers{};
+std::mutex custom_underglow_mutex;
+vi_custom_underglow::Controller custom_underglow_controller;
+struct CustomNeonCarry {
+    vehicle_tuning::Target target{};
+    custom_underglow::Settings settings{};
+    std::uint64_t since=0;
+    bool attempted=false;
+} custom_neon_carry;
+std::atomic_bool custom_neon_follow_enabled{true},custom_neon_armed{false};
+std::atomic_bool custom_underglow_ready{false}, custom_dimensions_ready{false};
+std::mutex custom_underglow_status_mutex;
+custom_underglow::Status custom_underglow_published{false,false,false,0,0,"Custom underglow off",{}};
+void publish_custom_underglow() noexcept {
+    std::lock_guard guard(custom_underglow_status_mutex);
+    custom_underglow_published=custom_underglow_controller.status(custom_underglow_ready.load());
+}
+std::array<Handler,vi_custom_underglow::hashes.size()> custom_underglow_handlers{};
 constexpr std::uintptr_t kGiveItemNativeRva = LiveWeapon::give_native_rva;
 constexpr std::uintptr_t kPinTaskRva = LiveWeapon::pin_task_rva;
 constexpr std::uintptr_t kUnpinTaskRva = LiveWeapon::unpin_task_rva;
@@ -78,6 +123,12 @@ struct WeaponGrantJob {
     std::uint64_t ped_low = 0, ped_high = 0;
     std::uint64_t landing = 0;
 };
+struct ItemGrantJob {
+    std::uint32_t hash = 0;
+    std::uint64_t ped_low = 0, ped_high = 0;
+    unsigned quantity = 1;
+    ULONGLONG queued_at = 0;
+};
 SRWLOCK weapon_lock = SRWLOCK_INIT;
 std::array<std::uint32_t, LiveWeapon::max_catalogue_items> weapon_catalog{};
 std::size_t weapon_catalog_size_value = 0;
@@ -90,11 +141,36 @@ std::atomic<std::uintptr_t> weapon_image_base{0};
 std::atomic<std::uint32_t> weapon_catalog_count{0}, weapon_queue_remaining{0};
 std::atomic<std::uint64_t> weapon_granted{0}, weapon_skipped{0}, weapon_failed{0};
 std::atomic<const char*> weapon_status{"weapon armory not scanned"};
+std::atomic_bool inventory_task_busy{false}, item_grant_pending{false}, item_tx_ready{false}, bank_pending{false};
+ItemGrantJob item_job{};
+std::atomic<int> item_before{-1},item_after{-1};
+std::atomic<std::uint64_t> item_completion{0};
+#ifdef AURORA_INDEPENDENT_DLL
+std::mutex bank_mutex;
+vi::banking::Controller bank_controller;
+vi::banking::Engine bank_engine;
+vi::inventory::TransactionEngine item_engine;
+vi::inventory::Readback item_readback;
+int item_preflight_id=-1;
+std::array<Handler,vi::inventory::count_hashes.size()> item_count_handlers{};
+bool bank_story_player(const GameSnapshot& s) noexcept {
+    using vi::character::model_key;
+    return s.player_valid&&s.extras_valid&&s.health>0&&enabled.load()&&writes.load()&&
+        (s.vi_model_key==model_key("player_story000_00")||s.vi_model_key==model_key("player_story000_01"));
+}
+void cancel_banking() noexcept {
+    std::lock_guard lock(bank_mutex);bank_controller.cancel();bank_pending.store(false);
+}
+#endif
+std::atomic<const char*> item_grant_status{"Select a consumable"};
+std::atomic<std::uint32_t> last_item_hash{0};
+std::atomic<unsigned> last_item_quantity{0};
 
 struct Pending {
     PlayerAction action;
     std::uint64_t lo, hi;
     ULONGLONG stamp;
+    vi_teleport::Mover teleport_mover{};
 };
 SRWLOCK action_lock = SRWLOCK_INIT;
 std::array<Pending, 16> pending{};
@@ -111,14 +187,19 @@ struct VehiclePending {
     VehicleAction action;
     std::uint64_t ped_lo, ped_hi, vehicle_lo, vehicle_hi;
     ULONGLONG stamp;
+    std::uint64_t model=0;
 };
 std::array<VehiclePending, 8> vehicle_pending{};
 std::size_t vehicle_pending_size = 0;
 std::atomic_bool vehicle_ready{false}, spawn_ready{false}, spawn_busy{false}, vehicle_physics_ready{false};
+std::atomic_bool ped_spawn_ready{false}, ped_spawn_request{false};
+std::atomic<unsigned> ped_spawned_count{0};
+std::atomic<std::uint64_t> ped_spawn_completed{0},ped_spawn_failed{0};
+std::atomic<const char*> ped_spawn_status{"ped spawner unavailable"};
 std::atomic<std::uint32_t> vehicle_physics_native_ready{0};
 std::atomic<std::uint32_t> vehicle_optional_action_ready{0};
-std::atomic_bool vehicle_cruise_requested{false};
-native::Guid vehicle_cruise_ped{}, vehicle_cruise_vehicle{};
+std::mutex auto_drive_mutex;
+auto_drive::Controller auto_drive_controller;
 std::atomic_bool vehicle_grip_requested{false};
 std::atomic<float> vehicle_grip_multiplier{1.f};
 native::Guid vehicle_grip_ped{}, vehicle_grip_vehicle{};
@@ -127,6 +208,7 @@ ULONGLONG vehicle_jump_next = 0;
 struct VehiclePresetMemory { native::Guid vehicle{}; std::uint32_t preset = 0; bool valid = false; };
 std::array<VehiclePresetMemory, 32> vehicle_preset_memory{};
 std::size_t vehicle_preset_memory_next = 0;
+VehicleVariants variant_cache{};
 std::atomic<std::uint64_t> vehicle_completed{0}, vehicle_failed{0}, spawned_model{0};
 std::atomic<const char*> vehicle_status{"vehicle mode disabled"};
 std::atomic<std::uint32_t> vehicle_feature_ready{0};
@@ -141,6 +223,18 @@ native::AccuracyOverride accuracy_override{};
 native::Guid repair_ped{}, repair_vehicle{}, protect_ped{}, protect_vehicle{};
 std::atomic_bool auto_protect_requested{false}, undo_available{false}, hold_weather_requested{false}, hold_speed_requested{false};
 native::Vec3 undo_origin{};
+vi_teleport::Mover undo_mover{}, active_teleport_mover{};
+vi_teleport::Controller teleport_controller;
+std::atomic_bool teleport_busy{false};
+std::atomic_uint teleport_mask{0};
+std::array<Handler,vi_teleport::required.size()> teleport_handlers{};
+constexpr unsigned tp_exact=(1u<<0)|(1u<<1)|(1u<<2)|(1u<<3)|(1u<<4)|(1u<<7);
+constexpr unsigned tp_ground=tp_exact|(1u<<5)|(1u<<6);
+constexpr unsigned tp_waypoint=tp_ground|(1u<<8)|(1u<<9);
+constexpr unsigned tp_vehicle=(1u<<10)|(1u<<11)|(1u<<12);
+constexpr bool teleport_action(ActionKind k) {return k==ActionKind::Teleport||k==ActionKind::TeleportGround||k==ActionKind::UndoTeleport||k==ActionKind::TeleportWaypoint;}
+constexpr unsigned teleport_required(ActionKind k){return k==ActionKind::TeleportWaypoint?tp_waypoint:k==ActionKind::TeleportGround?tp_ground:tp_exact;}
+
 float held_weather = 0, held_speed = 1;
 ULONGLONG last_protect = 0, last_world_refresh = 0;
 ULONGLONG last_repair = 0;
@@ -155,8 +249,22 @@ inline constexpr native::Hash kTaskStartScenarioInPlaceHash = 0xEDD6EAB0ADB4ABC9
 inline constexpr native::Hash kClearPedTasks = 0xE9500D321E10C3EDULL;
 native::vehicle_tracker_readback::Reader vehicle_tracker_reader;
 native::vehicle_neon::Controller vehicle_neon_controller;
+vi_neon::Follow neon_follow;
+std::atomic_bool neon_follow_enabled{true};
+vi::tuning::Controller tuning_controller;
+std::mutex tuning_view_mutex;
+vehicle_tuning::View tuning_published{};
+vehicle_tuning::Target tuning_target(const GameSnapshot& s) noexcept {
+    return s.vehicle_valid&&s.health>0?vehicle_tuning::Target{s.ped_low,s.ped_high,s.vehicle_low,s.vehicle_high,s.vehicle_model}:vehicle_tuning::Target{};
+}
+bool tuning_action(VehicleKind kind) noexcept {
+    return kind==VehicleKind::TuningSlots||kind==VehicleKind::TuningParts||kind==VehicleKind::TuningFit||
+           kind==VehicleKind::TuningRestore||kind==VehicleKind::TuningUpgrade||kind==VehicleKind::TuningRestoreAll||kind==VehicleKind::TuningPaint;
+}
+bool tuning_mutation(VehicleKind kind) noexcept {return tuning_action(kind)&&kind!=VehicleKind::TuningSlots&&kind!=VehicleKind::TuningParts;}
 void publish(GameSnapshot s) noexcept {
     AcquireSRWLockExclusive(&sample_lock);
+    if(!s.vehicle_valid||last_sample.ped_low!=s.ped_low||last_sample.ped_high!=s.ped_high||variant_cache.low!=s.vehicle_low||variant_cache.high!=s.vehicle_high)variant_cache={};
     last_sample = s;
     sample_time = GetTickCount64();
     ReleaseSRWLockExclusive(&sample_lock);
@@ -198,6 +306,15 @@ class Bridge final : public GamePort {
         s.weapon_skipped = weapon_skipped.load();
         s.weapon_failed = weapon_failed.load();
         s.weapon_status = weapon_status.load();
+        s.inventory_task_busy = inventory_task_busy.load() || item_grant_pending.load() || bank_pending.load();
+#ifdef AURORA_INDEPENDENT_DLL
+        s.item_grant_available = s.player_valid && s.writes_enabled && s.sample_age_ms <= 500 && item_tx_ready.load() &&
+            !s.inventory_task_busy && !s.weapon_queue_remaining && !weapon_scan_requested.load() && !weapon_give_all_after_scan.load();
+#endif
+        s.item_grant_status = item_grant_status.load();
+        s.item_grant_hash=last_item_hash.load();
+        s.item_grant_quantity=last_item_quantity.load();
+        s.item_grant_before=item_before.load();s.item_grant_after=item_after.load();s.item_grant_completion=item_completion.load();
         s.vehicle_controls = s.writes_enabled && vehicle_ready.load();
         s.vehicle_physics_available = s.vehicle_controls && vehicle_physics_ready.load();
         const auto optional_action_mask = vehicle_optional_action_ready.load();
@@ -205,18 +322,21 @@ class Bridge final : public GamePort {
         s.vehicle_flip_available = s.vehicle_controls &&
             (optional_action_mask & native::vehicle_flip_ready_mask) == native::vehicle_flip_ready_mask;
         s.vehicle_tyres_available = s.vehicle_controls && (optional_action_mask & (1u << native::VFixTyre));
-        s.vehicle_cruise_active = s.vehicle_controls && s.vehicle_valid && vehicle_cruise_requested.load() &&
-            s.ped_low == vehicle_cruise_ped.low && s.ped_high == vehicle_cruise_ped.high &&
-            s.vehicle_low == vehicle_cruise_vehicle.low && s.vehicle_high == vehicle_cruise_vehicle.high;
-        s.vehicle_cruise_stop_available = s.vehicle_controls &&
-            (optional_action_mask & native::vehicle_cruise_stop_ready_mask) == native::vehicle_cruise_stop_ready_mask;
-        s.vehicle_cruise_available = s.vehicle_controls &&
-            (physics_native_mask & (1u << native::VGetDriver)) &&
-            (optional_action_mask & native::vehicle_cruise_start_ready_mask) == native::vehicle_cruise_start_ready_mask;
+        {std::lock_guard lock(auto_drive_mutex);const auto driving=auto_drive_controller.status(s.vehicle_controls&&s.sample_age_ms<=500);
+        s.vehicle_cruise_active=driving.active;s.vehicle_cruise_stop_available=driving.active;s.vehicle_cruise_available=driving.caps.cruise;}
         s.vehicle_neon_channels_available = s.vehicle_controls && vehicle_tracker_reader.vehicle_resolver_available() &&
             vehicle_neon_controller.channels_available();
         s.vehicle_neon_colour_available = s.vehicle_controls && vehicle_tracker_reader.vehicle_resolver_available() &&
             vehicle_neon_controller.colour_available();
+        s.vehicle_neon_integrated_available = s.vehicle_neon_channels_available && s.vehicle_neon_colour_available &&
+            vehicle_neon_controller.integrated_available();
+        s.vehicle_neon_follow=neon_follow_enabled.load();
+        s.vehicle_custom_neon_follow=custom_neon_follow_enabled.load();s.vehicle_custom_neon_armed=custom_neon_armed.load();
+        s.vehicle_tuning_available=s.vehicle_controls&&vehicle_tracker_reader.lists_available();
+        s.vehicle_tuning_write_available=s.vehicle_tuning_available&&
+            (vehicle_optional_action_ready.load()&(1u<<native::VFitVehiclePart))&&
+            (vehicle_feature_ready.load()&(1u<<native::VRemovePart));
+        s.vehicle_tuning_rgb_available=s.vehicle_tuning_write_available&&(optional_action_mask&(1u<<native::VVehiclePaintRgb));
         s.vehicle_grip_enabled = s.vehicle_controls && vehicle_grip_requested.load();
         s.vehicle_grip_multiplier = vehicle_grip_multiplier.load();
         s.vehicle_presets_available = s.vehicle_controls &&
@@ -232,11 +352,25 @@ class Bridge final : public GamePort {
         s.vehicle_no_tracker_on_spawn = no_tracker_on_spawn.load();
         s.infinite_fuel = infinite_fuel_requested.load();
         s.vehicle_valid = s.vehicle_controls && s.vehicle_valid;
+        if (!s.vehicle_valid || s.sample_age_ms > 500) {
+            s.vehicle_tracker_state = -1;
+            s.vehicle_tracker_item = 0;
+            s.vehicle_tracker_working = false;
+            s.vehicle_tracker_status = "";
+        }
+        s.vehicle_neon_readback_valid = s.vehicle_valid && s.sample_age_ms<=500 && s.vehicle_neon_readback_valid;
         s.auto_repair = s.vehicle_valid && auto_repair_requested.load();
         s.auto_heal = s.writes_enabled && auto_heal_requested.load();
         s.vehicle_lock_available = s.vehicle_controls && lock_ready.load();
         s.auto_protection = s.vehicle_valid && auto_protect_requested.load();
-        s.undo_teleport = s.writes_enabled && undo_available.load();
+        const auto tm=teleport_mask.load();
+        s.teleport_vehicle_available=s.teleport_vehicle_available&&s.writes_enabled&&(tm&tp_vehicle)==tp_vehicle;
+        s.teleport_vehicle_ground_available=s.teleport_vehicle_ground_available&&s.teleport_vehicle_available;
+        s.teleport_exact_available=s.writes_enabled&&(tm&tp_exact)==tp_exact&&(!s.in_vehicle||s.teleport_vehicle_available);
+        s.teleport_ground_available=s.writes_enabled&&(tm&tp_ground)==tp_ground&&(!s.in_vehicle||s.teleport_vehicle_ground_available);
+        s.teleport_waypoint_available=s.writes_enabled&&(tm&tp_waypoint)==tp_waypoint&&(!s.in_vehicle||s.teleport_vehicle_ground_available);
+        s.teleport_busy=teleport_busy.load();
+        s.undo_teleport = s.undo_teleport && s.teleport_exact_available && undo_available.load() && !s.teleport_busy;
         s.hold_weather = s.writes_enabled && hold_weather_requested.load();
         s.hold_speed = s.writes_enabled && hold_speed_requested.load();
         s.vehicle_doors_available = s.vehicle_controls && doors_ready.load();
@@ -244,11 +378,41 @@ class Bridge final : public GamePort {
         s.vehicle_ownership_available = s.vehicle_controls && ownership_ready.load();
         s.spawn_available = s.vehicle_controls && spawn_ready.load();
         s.spawn_busy = spawn_busy.load();
+        s.ped_spawn_available=s.spawn_available&&ped_spawn_ready.load()&&ped_spawned_count.load()<32;
+        s.ped_spawned_count=ped_spawned_count.load();s.ped_spawn_completed=ped_spawn_completed.load();s.ped_spawn_failed=ped_spawn_failed.load();s.ped_spawn_status=ped_spawn_status.load();
         s.spawned_model = spawned_model.load();
         s.vehicle_completed = vehicle_completed.load();
         s.vehicle_failed = vehicle_failed.load();
         s.vehicle_status = vehicle_status.load();
         return s;
+    }
+    black_hole::Status black_hole_status() const noexcept override {
+        auto s=snapshot();std::lock_guard lock(black_hole_mutex);
+        return black_hole_controller.status(s.writes_enabled&&s.sample_age_ms<=500&&black_hole_ready.load());
+    }
+    bool request_black_hole(black_hole::Request r) noexcept override {
+        auto s=snapshot();std::lock_guard lock(black_hole_mutex);
+        return black_hole_controller.request(r,s,s.writes_enabled&&s.sample_age_ms<=500&&black_hole_ready.load());
+    }
+    custom_underglow::Status custom_underglow_status() const noexcept override {
+        AcquireSRWLockShared(&sample_lock);
+        const bool player_ready=last_sample.player_valid&&last_sample.extras_valid&&last_sample.health>0;
+        const auto stamp=sample_time;
+        ReleaseSRWLockShared(&sample_lock);
+        const auto now=GetTickCount64();
+        const bool available=custom_underglow_ready.load()&&enabled.load()&&writes.load()&&player_ready&&stamp&&now>=stamp&&now-stamp<=2000;
+        std::lock_guard lock(custom_underglow_status_mutex);
+        auto s=custom_underglow_published;s.available=available;
+        if(!available){s.active=false;s.lights=0;s.requested_lights=0;s.message="Custom underglow native contracts unavailable";}
+        return s;
+    }
+    bool request_custom_underglow(bool on,custom_underglow::Settings settings) noexcept override {
+        const auto s=snapshot();std::lock_guard lock(custom_underglow_mutex);
+        if(!on){custom_neon_armed.store(false);custom_neon_carry={};custom_underglow_controller.stop();publish_custom_underglow();return true;}
+        if(!custom_underglow_ready.load()||!enabled.load()||!writes.load()||!s.writes_enabled||!s.player_valid||!s.extras_valid||s.health<=0||!s.in_vehicle||!s.vehicle_valid||s.sample_age_ms>500||s.teleport_busy)return false;
+        const bool accepted=custom_underglow_controller.start(settings,{s.ped_low,s.ped_high},{s.vehicle_low,s.vehicle_high},s.vehicle_model,GetTickCount64());
+        if(accepted){custom_neon_carry={tuning_target(s),settings,0,true};custom_neon_armed.store(true);}
+        publish_custom_underglow();return accepted;
     }
     void set_speedometer_sampling(bool on) noexcept override {
         if (speedometer_requested.load() == on) return;
@@ -305,12 +469,26 @@ class Bridge final : public GamePort {
     bool request_mission_hash() noexcept override {
         return false;
     }
+    vi::wardrobe::Status vi_wardrobe_status() const noexcept override {
+        const auto s=snapshot();
+        std::lock_guard lock(wardrobe_mutex);
+        return wardrobe_controller.status(wardrobe_engine.ready()&&wardrobe_wear_handler&&s.writes_enabled&&!s.in_vehicle);
+    }
+    bool request_vi_wardrobe(vi::wardrobe::Request r) noexcept override {
+        const auto s=snapshot();
+        if(!s.writes_enabled||s.in_vehicle||!s.vi_model_key||!vi::appearance_reference::live_clothing(r.item))return false;
+        std::lock_guard lock(wardrobe_mutex);
+        return wardrobe_engine.ready()&&wardrobe_wear_handler&&writes.load()&&enabled.load()&&
+            wardrobe_controller.submit(r,{s.ped_low,s.ped_high,s.vi_model_key},GetTickCount64());
+    }
     bool request_player_action(PlayerAction a) noexcept override {
         auto s = snapshot();
         if (!s.writes_enabled || !native::valid_action(a) ||
             !native::extra_available(s.player_extra_mask, a.kind) ||
             ((a.kind == ActionKind::Heading || a.kind == ActionKind::FreezePlayer) && s.in_vehicle) ||
-            ((a.kind == ActionKind::Teleport || a.kind == ActionKind::UndoTeleport || a.kind == ActionKind::TeleportWaypoint) && s.in_vehicle) ||
+            (teleport_action(a.kind) && (s.teleport_busy || s.spawn_busy || s.sample_age_ms>500 || !s.teleport_position_valid ||
+                (a.kind==ActionKind::TeleportWaypoint ? !s.teleport_waypoint_available :
+                 a.kind==ActionKind::TeleportGround ? !s.teleport_ground_available : !s.teleport_exact_available))) || (a.kind==ActionKind::FreezePlayer&&s.teleport_busy) ||
             (a.kind == ActionKind::UndoTeleport && !s.undo_teleport) ||
             (a.kind == ActionKind::NeverWanted && !s.wanted_cap_available) ||
             (a.kind == ActionKind::Ragdoll && !s.ragdoll_available))
@@ -318,7 +496,9 @@ class Bridge final : public GamePort {
         AcquireSRWLockExclusive(&action_lock);
         bool ok = writes.load() && enabled.load() && pending_size < pending.size();
         if (ok) {
-            pending[pending_size++] = {a, s.ped_low, s.ped_high, GetTickCount64()};
+            const native::Guid p{s.ped_low,s.ped_high};
+            const native::Guid e=s.in_vehicle?native::Guid{s.teleport_vehicle_low,s.teleport_vehicle_high}:p;
+            pending[pending_size++] = {a, s.ped_low, s.ped_high, GetTickCount64(), {p,e,s.in_vehicle}};
             action_status.store("queued");
         }
         ReleaseSRWLockExclusive(&action_lock);
@@ -339,11 +519,13 @@ class Bridge final : public GamePort {
     }
     bool request_weapon_catalog_scan() noexcept override {
         const auto s = snapshot();
-        if (!s.player_valid || !enabled.load() || !weapon_backend_ready.load())
+        if (!s.player_valid || !enabled.load() || !weapon_backend_ready.load() || item_grant_pending.load() || bank_pending.load())
             return false;
-        weapon_scan_requested.store(true);
-        weapon_status.store("live weapon scan queued");
-        return true;
+        AcquireSRWLockExclusive(&weapon_lock);
+        const bool ok=!item_grant_pending.load()&&!bank_pending.load()&&weapon_backend_ready.load();
+        if(ok){weapon_scan_requested.store(true);weapon_status.store("live weapon scan queued");}
+        ReleaseSRWLockExclusive(&weapon_lock);
+        return ok;
     }
     std::size_t weapon_catalog_size() const noexcept override {
         AcquireSRWLockShared(&weapon_lock);
@@ -358,6 +540,53 @@ class Bridge final : public GamePort {
         ReleaseSRWLockShared(&weapon_lock);
         return ok;
     }
+    bool request_item_grant(std::uint32_t hash, unsigned quantity) noexcept override {
+        const auto s=snapshot();
+        if(!s.item_grant_available || !vi::inventory::allowed(hash,quantity))return false;
+        AcquireSRWLockExclusive(&weapon_lock);
+        const bool ok=enabled.load() && writes.load() && item_tx_ready.load() && !inventory_task_busy.load() &&
+            !item_grant_pending.load() && !bank_pending.load() && !weapon_queue_size && !weapon_scan_requested.load() && !weapon_give_all_after_scan.load();
+        if(ok){
+            item_job={hash,s.ped_low,s.ped_high,quantity,GetTickCount64()};
+            item_before.store(-1);item_after.store(-1);
+            last_item_hash.store(hash);last_item_quantity.store(quantity);
+            item_grant_status.store("Item grant queued");
+            item_grant_pending.store(true);
+        }
+        ReleaseSRWLockExclusive(&weapon_lock);
+        return ok;
+    }
+    vi::banking::Status vi_banking_status() const noexcept override {
+#ifdef AURORA_INDEPENDENT_DLL
+        const auto s=snapshot();
+        std::lock_guard lock(bank_mutex);
+        auto b=bank_controller.status(bank_engine.capabilities(),s.ped_low,s.ped_high,GetTickCount64(),
+            bank_story_player(s)&&s.sample_age_ms<=500);
+        if(s.inventory_task_busy||s.weapon_queue_remaining||weapon_scan_requested.load()||weapon_give_all_after_scan.load())
+            b.wallet_available=b.bank_available=false;
+        return b;
+#else
+        return {};
+#endif
+    }
+    bool request_vi_banking(vi::banking::Request r) noexcept override {
+#ifdef AURORA_INDEPENDENT_DLL
+        const auto s=snapshot();
+        if(!bank_story_player(s)||s.sample_age_ms>500||!vi::banking::valid(r))return false;
+        bool ok=false;
+        AcquireSRWLockExclusive(&weapon_lock);
+        if(enabled.load()&&writes.load()&&!bank_pending.load()&&!item_grant_pending.load()&&
+           !inventory_task_busy.load()&&!weapon_queue_size&&!weapon_scan_requested.load()&&!weapon_give_all_after_scan.load()){
+            std::lock_guard lock(bank_mutex);
+            ok=bank_controller.enqueue(r,bank_engine.capabilities(),s.ped_low,s.ped_high,GetTickCount64(),true);
+            if(ok)bank_pending.store(true);
+        }
+        ReleaseSRWLockExclusive(&weapon_lock);
+        return ok;
+#else
+        (void)r;return false;
+#endif
+    }
     bool request_weapon_grant(std::uint32_t hash) noexcept override {
         const auto s = snapshot();
         if (!s.writes_enabled || !hash || !weapon_backend_ready.load()) return false;
@@ -365,7 +594,7 @@ class Bridge final : public GamePort {
         const bool known = std::find(weapon_catalog.begin(),
                                      weapon_catalog.begin() + weapon_catalog_size_value, hash) !=
                            weapon_catalog.begin() + weapon_catalog_size_value;
-        bool ok = known && weapon_queue_size < weapon_queue.size();
+        bool ok = known && weapon_backend_ready.load() && !item_grant_pending.load() && !bank_pending.load() && weapon_queue_size < weapon_queue.size();
         if (ok) {
             const auto tail = (weapon_queue_head + weapon_queue_size) % weapon_queue.size();
             weapon_queue[tail] = {hash, s.ped_low, s.ped_high, 1ull | (2ull << 32)};
@@ -381,7 +610,8 @@ class Bridge final : public GamePort {
         if (!s.writes_enabled || !weapon_backend_ready.load()) return false;
         AcquireSRWLockExclusive(&weapon_lock);
         bool ok = true;
-        if (!weapon_catalog_size_value) {
+        if (item_grant_pending.load() || bank_pending.load() || !weapon_backend_ready.load()) ok=false;
+        else if (!weapon_catalog_size_value) {
             weapon_give_all_owner_low.store(s.ped_low);
             weapon_give_all_owner_high.store(s.ped_high);
             weapon_give_all_after_scan.store(true);
@@ -405,40 +635,71 @@ class Bridge final : public GamePort {
         ReleaseSRWLockExclusive(&weapon_lock);
         return ok;
     }
+    VehicleVariants vehicle_variants() const noexcept override {
+        const auto s=snapshot();
+        if(!s.vehicle_valid||!s.vehicle_presets_available||s.sample_age_ms>500)return {};
+        AcquireSRWLockShared(&sample_lock);auto result=variant_cache;ReleaseSRWLockShared(&sample_lock);
+        if(result.low!=s.vehicle_low||result.high!=s.vehicle_high)return {};
+        return result;
+    }
+    auto_drive::Status auto_drive_status() const noexcept override {
+        auto s=snapshot();std::lock_guard lock(auto_drive_mutex);
+        return auto_drive_controller.status(s.writes_enabled&&s.sample_age_ms<=500&&s.vehicle_controls);
+    }
+    bool request_auto_drive(auto_drive::Request r) noexcept override {
+        auto s=snapshot();std::lock_guard lock(auto_drive_mutex);
+        if(r.start&&teleport_busy.load())return false;
+        return auto_drive_controller.request(r,drive_sample(s),s.writes_enabled&&s.sample_age_ms<=500);
+    }
+    vehicle_tuning::View vehicle_tuning_view() const noexcept override {
+        auto s=snapshot();
+        std::lock_guard lock(tuning_view_mutex);
+        return s.sample_age_ms<=500&&s.vehicle_valid&&tuning_published.target==tuning_target(s)?tuning_published:vehicle_tuning::View{};
+    }
+    bool set_vehicle_neon_follow(bool value) noexcept override {neon_follow_enabled.store(value);return true;}
+    bool set_custom_neon_follow(bool value) noexcept override {custom_neon_follow_enabled.store(value);return true;}
     bool request_vehicle_action(VehicleAction a) noexcept override {
+        if(a.kind==VehicleKind::Cruise)return request_auto_drive({a.on,auto_drive::Mode::Cruise,auto_drive::Style::Calm,a.value*3.6f,{}});
         auto s = snapshot();
-        bool is_spawn = a.kind == VehicleKind::Spawn;
+        const bool ped_spawn=a.kind==VehicleKind::SpawnPed;
+        bool is_spawn = a.kind == VehicleKind::Spawn || ped_spawn;
         const bool spawn_setting = a.kind == VehicleKind::NoKeyOnSpawn || a.kind == VehicleKind::NoTrackerOnSpawn;
-        if (!s.vehicle_controls || !native::valid_vehicle_action(a) ||
-            (is_spawn ? (!s.spawn_available || s.spawn_busy || s.in_vehicle) : (!spawn_setting && !s.vehicle_valid)) ||
+        if (s.teleport_busy || !s.vehicle_controls || !native::valid_vehicle_action(a) ||
+            (a.kind==VehicleKind::TuningPaint&&!s.vehicle_tuning_rgb_available)||
+            (tuning_action(a.kind)&&(!s.vehicle_tuning_available||s.sample_age_ms>500||
+                (tuning_mutation(a.kind)&&(!s.vehicle_tuning_write_available||s.vehicle_tracker_working)))) ||
+            (is_spawn ? (!(ped_spawn?s.ped_spawn_available:s.spawn_available) || s.spawn_busy || s.in_vehicle || s.sample_age_ms>500) : (!spawn_setting && !s.vehicle_valid)) ||
             (a.kind == VehicleKind::Door && !s.vehicle_doors_available) ||
             (a.kind == VehicleKind::RestoreEngine && !s.vehicle_engine_restore_available) ||
-            (a.kind == VehicleKind::MarkOwned && !s.vehicle_ownership_available) ||
+            ((a.kind == VehicleKind::MarkOwned || a.kind == VehicleKind::MarkOwnedRemoveTracker) && !s.vehicle_ownership_available) ||
             (a.kind == VehicleKind::DoorLock && !s.vehicle_lock_available) ||
             ((a.kind == VehicleKind::UnlockNoKey || a.kind == VehicleKind::NoKeyOnSpawn) && !s.vehicle_no_key_available) ||
             (a.kind == VehicleKind::Refuel && !(vehicle_feature_ready.load() & (1u << native::VFuelSet))) ||
             (a.kind == VehicleKind::InfiniteFuel && !s.vehicle_fuel_available) ||
-            ((a.kind == VehicleKind::RemoveTracker || a.kind == VehicleKind::NoTrackerOnSpawn) && !s.vehicle_tracker_available) ||
+            ((a.kind == VehicleKind::RemoveTracker || a.kind == VehicleKind::MarkOwnedRemoveTracker || a.kind == VehicleKind::NoTrackerOnSpawn) && !s.vehicle_tracker_available) ||
             ((a.kind == VehicleKind::Grip || a.kind == VehicleKind::Jump) && !s.vehicle_physics_available) ||
-            ((a.kind == VehicleKind::PresetNext || a.kind == VehicleKind::PresetPrevious) && !s.vehicle_presets_available) ||
+            ((a.kind == VehicleKind::PresetNext || a.kind == VehicleKind::PresetPrevious || a.kind==VehicleKind::InspectPresets || a.kind==VehicleKind::PresetSelect) && !s.vehicle_presets_available) ||
             (a.kind == VehicleKind::FlipUpright && !s.vehicle_flip_available) ||
             (a.kind == VehicleKind::FixTyres && !s.vehicle_tyres_available) ||
             (a.kind == VehicleKind::OpenAllDoors && !s.vehicle_doors_available) ||
             (a.kind == VehicleKind::Cruise && a.on && !s.vehicle_cruise_available) ||
             (a.kind == VehicleKind::Cruise && !a.on && (!s.vehicle_cruise_active || !s.vehicle_cruise_stop_available)) ||
             (a.kind == VehicleKind::NeonChannels && !s.vehicle_neon_channels_available) ||
-            (a.kind == VehicleKind::NeonColour && !s.vehicle_neon_colour_available))
+            (a.kind == VehicleKind::NeonColour && !s.vehicle_neon_colour_available) ||
+            (a.kind == VehicleKind::NeonApply && !s.vehicle_neon_integrated_available))
             return false;
         AcquireSRWLockExclusive(&action_lock);
         bool ok = vehicle_ready.load() && writes.load() && enabled.load() &&
                   vehicle_pending_size < vehicle_pending.size() &&
-                  (!is_spawn || (spawn_ready.load() && !spawn_busy.load()));
+                  (!is_spawn || (!teleport_busy.load() && spawn_ready.load() && !spawn_busy.load() && (!ped_spawn || (ped_spawn_ready.load()&&ped_spawned_count.load()<32))));
         if (ok) {
             vehicle_pending[vehicle_pending_size++] = {
-                a, s.ped_low, s.ped_high, s.vehicle_low, s.vehicle_high, GetTickCount64()};
-            if (is_spawn)
-                spawn_busy.store(true);
-            vehicle_status.store("vehicle request queued");
+                a, s.ped_low, s.ped_high, s.vehicle_low, s.vehicle_high, GetTickCount64(),s.vehicle_model};
+            if (is_spawn) {
+                ped_spawn_request.store(ped_spawn);spawn_busy.store(true);
+            }
+            if(ped_spawn)ped_spawn_status.store("ped request queued");
+            else vehicle_status.store("vehicle request queued");
         }
         ReleaseSRWLockExclusive(&action_lock);
         return ok;
@@ -486,13 +747,12 @@ bool read_vehicle_hash_array(native::Invoker& inv, native::Guid vehicle, std::si
         return false;
     }
 }
-bool tracker_item(std::uint32_t hash) noexcept {
-    return std::find(std::begin(native::tracker_items), std::end(native::tracker_items), hash) !=
-           std::end(native::tracker_items);
-}
-bool tracker_preset(std::uint32_t hash) noexcept {
-    return std::binary_search(std::begin(native::tracker_data::kTrackerPresets),
-                              std::end(native::tracker_data::kTrackerPresets), hash);
+native::tracker::Observation observe_tracker(native::Invoker& inv, native::Guid vehicle) noexcept {
+    std::uint32_t item = 0;
+    const bool slot_read = vehicle_tracker_reader.read_tracker(vehicle, item);
+    std::vector<std::uint32_t> fitted;
+    if (!read_vehicle_hash_array(inv, vehicle, native::VTrackerItems, fitted)) fitted.clear();
+    return native::tracker::observe(slot_read, item, fitted);
 }
 bool clean_preset(std::uint32_t hash) noexcept {
     return std::binary_search(std::begin(native::tracker_data::kCleanPresets),
@@ -506,28 +766,21 @@ bool tracker_fallback_allowed(std::uint64_t model) noexcept {
         std::string_view name(entry.name ? entry.name : "");
         constexpr std::string_view excluded[] = {"police", "sheriff", "taxi", "fire", "ambulance", "military", "service"};
         for (auto token : excluded)
-            if (name.find(token) != std::string_view::npos) return false;
+            if (std::search(name.begin(), name.end(), token.begin(), token.end(),
+                            [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == b; }) != name.end()) return false;
         return true;
     }
     return false;
 }
-std::uint32_t clean_vehicle_preset(native::Invoker& inv, native::Guid vehicle, std::uint64_t model) noexcept {
+std::uint32_t clean_vehicle_preset(native::Invoker& inv, native::Guid vehicle) noexcept {
     std::vector<std::uint32_t> possible;
     if (read_vehicle_hash_array(inv, vehicle, native::VTrackerPossible, possible)) {
         for (auto preset : possible)
             if (clean_preset(preset) && !native::bodyless_vehicle_preset(preset)) return preset;
     }
-    for (const auto& entry : native::tracker_data::kModelClean)
-        if (entry.model == static_cast<std::uint32_t>(model) && !native::bodyless_vehicle_preset(entry.preset))
-            return entry.preset;
+
+
     return 0;
-}
-void remove_vehicle_trackers(native::Invoker& inv, native::Guid vehicle, std::uint32_t seen = 0) noexcept {
-    const auto remove_hash = native::vehicle_feature_anchors[native::VRemovePart].hash;
-    if (seen && !tracker_item(seen) && seen != native::tracker_slot)
-        inv.invoke<void>(remove_hash, vehicle, static_cast<std::uint64_t>(seen));
-    for (auto item : native::tracker_items) inv.invoke<void>(remove_hash, vehicle, static_cast<std::uint64_t>(item));
-    inv.invoke<void>(remove_hash, vehicle, static_cast<std::uint64_t>(native::tracker_slot));
 }
 
 Image locate(Log log) noexcept {
@@ -590,6 +843,10 @@ bool validate_weapon_backend(const Image& im, DWORD timestamp) noexcept {
     weapon_catalog_count.store(0);
     weapon_queue_remaining.store(0);
     ReleaseSRWLockExclusive(&weapon_lock);
+    inventory_task_busy.store(false);
+    item_grant_pending.store(false);item_tx_ready.store(false);
+    item_grant_status.store("Select a consumable");
+    last_item_hash.store(0);last_item_quantity.store(0);
     weapon_granted.store(0);
     weapon_skipped.store(0);
     weapon_failed.store(0);
@@ -825,65 +1082,55 @@ bool start_weapon_give(const WeaponGrantJob& job, const native::Guid& ped) noexc
     return true;
 }
 void process_weapon_grants_async(const native::Guid& ped, int health) noexcept {
-    if (!weapon_backend_ready.load() || !give_item_handler) return;
-    if (health <= 0 || !writes.load()) {
-        if (active_weapon_give.active) {
-
-            weapon_status.store("weapon give stopped; active game task retained safely");
-        }
-        AcquireSRWLockExclusive(&weapon_lock);
-        weapon_queue_head = 0; weapon_queue_size = 0; weapon_queue_remaining.store(0);
-        ReleaseSRWLockExclusive(&weapon_lock);
-        return;
-    }
+    if (item_grant_pending.load() || bank_pending.load() || !weapon_backend_ready.load() || !give_item_handler) return;
     if (active_weapon_give.active) {
-        if (active_weapon_give.ped_low != ped.low || active_weapon_give.ped_high != ped.high) {
-            weapon_status.store("weapon give cancelled: player character changed; task retained safely");
-            return;
-        }
-        const auto task = resolve_weapon_task(active_weapon_give.handle);
-        if (!task) { weapon_status.store("weapon give task could not be resolved"); return; }
-        const auto state = safe_u64(static_cast<std::uintptr_t>(task) + 0x10);
-        const auto status_code = static_cast<std::uint32_t>((state >> 16) & 0xFF);
-        if (status_code == 5) {
-            const auto error = safe_u64(static_cast<std::uintptr_t>(task) + 0x20);
+        auto& report=weapon_status;
+        const auto task=resolve_weapon_task(active_weapon_give.handle);
+        const auto state=task?safe_u64(static_cast<std::uintptr_t>(task)+0x10):0;
+        const auto code=static_cast<std::uint32_t>((state>>16)&0xFF);
+        if(code>=5){
+            std::uint64_t error=0;
+            const bool ok=code==5 && read(static_cast<std::uintptr_t>(task)+0x20,error) && !error;
             unpin_weapon_task();
-            active_weapon_give = {};
-            if (error) { weapon_failed.fetch_add(1); weapon_status.store("game rejected weapon inventory transaction"); }
-            else { weapon_granted.fetch_add(1); weapon_status.store(weapon_queue_remaining.load() ?
-                    "weapon inventory transaction completed; next item queued" : "weapon inventory transaction completed"); }
-        } else if (++active_weapon_give.frames > 90) {
+            active_weapon_give={};
+            if(ok)weapon_granted.fetch_add(1);else weapon_failed.fetch_add(1);
+            report.store(ok?"Weapon inventory transaction completed":"Game rejected weapon inventory transaction");
+            inventory_task_busy.store(false);
+        }else if(++active_weapon_give.frames>90){
             weapon_failed.fetch_add(1);
-            weapon_status.store("weapon give timed out; task retained safely");
+            report.store("Inventory task timed out; retained, restart game before retrying");
             weapon_backend_ready.store(false);
-            weapon_queue_head = 0; weapon_queue_size = 0; weapon_queue_remaining.store(0);
-            return;
+            AcquireSRWLockExclusive(&weapon_lock);
+            weapon_queue_head=0;weapon_queue_size=0;weapon_queue_remaining.store(0);
+            ReleaseSRWLockExclusive(&weapon_lock);
         }
         return;
     }
     WeaponGrantJob job{};
-    bool have = false;
+    bool have=false;
     AcquireSRWLockExclusive(&weapon_lock);
-    if (weapon_queue_size && (weapon_queue[weapon_queue_head].ped_low != ped.low ||
-                              weapon_queue[weapon_queue_head].ped_high != ped.high)) {
-        weapon_queue_head = 0; weapon_queue_size = 0; weapon_queue_remaining.store(0);
-        weapon_status.store("weapon queue cancelled: player character changed");
+    if(weapon_queue_size && (health<=0 || !writes.load() || weapon_queue[weapon_queue_head].ped_low!=ped.low || weapon_queue[weapon_queue_head].ped_high!=ped.high)){
+        weapon_queue_head=0;weapon_queue_size=0;weapon_queue_remaining.store(0);
+        weapon_status.store("Inventory queue cancelled: player unavailable or changed");
     }
-    if (weapon_queue_size) {
-        job = weapon_queue[weapon_queue_head];
-        weapon_queue_head = (weapon_queue_head + 1) % weapon_queue.size();
+    if(weapon_queue_size){
+        job=weapon_queue[weapon_queue_head];
+        weapon_queue_head=(weapon_queue_head+1)%weapon_queue.size();
         --weapon_queue_size;
+        inventory_task_busy.store(true);
         weapon_queue_remaining.store(static_cast<std::uint32_t>(weapon_queue_size));
-        have = true;
+        have=true;
     }
     ReleaseSRWLockExclusive(&weapon_lock);
-    if (!have) return;
-    if (!start_weapon_give(job, ped)) {
+    if(!have)return;
+    auto& report=weapon_status;
+    if(!start_weapon_give(job,ped)){
         weapon_failed.fetch_add(1);
-        weapon_status.store("could not start VI_GIVE_ITEM_TO_PED_ASYNC task");
+        inventory_task_busy.store(false);
+        report.store("Could not start inventory transaction");
         return;
     }
-    weapon_status.store("waiting for game weapon inventory transaction");
+    report.store("Waiting for game inventory transaction");
 }
 
 std::array<Handler, native::anchors.size()> handlers{};
@@ -901,14 +1148,41 @@ std::array<Handler, native::vehicle_feature_anchors.size()> vehicle_feature_hand
 std::array<Handler, native::vehicle_tracker_anchors.size()> vehicle_tracker_handlers{};
 std::array<Handler, native::vehicle_physics_anchors.size()> vehicle_physics_handlers{};
 std::array<Handler, native::vehicle_optional_action_anchors.size()> vehicle_optional_action_handlers{};
-struct VehicleFeatureJob { native::Guid vehicle{}; ULONGLONG born = 0; unsigned next = 0; bool active = false; unsigned removes = 0; bool fallback_applied = false; bool allow_fallback = false; bool spawn_managed = false; };
-std::array<VehicleFeatureJob, 64> no_key_jobs{}, tracker_jobs{};
-native::VehicleSpawn vehicle_spawn;
+struct VehicleFeatureJob { native::Guid vehicle{}; ULONGLONG born = 0; unsigned next = 0; bool active = false; };
+std::array<VehicleFeatureJob, 64> no_key_jobs{};
+struct TrackerJob {
+    native::Guid vehicle{}, owner{};
+    std::uint64_t model = 0;
+    native::tracker::Watch watch{};
+    bool manual = false, combined = false;
+    const char* message = "";
+};
+std::array<TrackerJob, 64> tracker_jobs{};
+TrackerJob* tracker_slot_for(native::Guid vehicle, bool manual) noexcept {
+    TrackerJob* free = nullptr;
+    TrackerJob* previous = nullptr;
+    for (auto& entry : tracker_jobs) {
+        if (native::same(entry.vehicle, vehicle)) {
+            if (entry.watch.active()) return manual && !entry.manual ? &entry : nullptr;
+            previous = &entry;
+        }
+        if (!entry.watch.active() && !free) free = &entry;
+    }
+    return previous ? previous : free;
+}
+void start_tracker_job(TrackerJob& job, native::Guid vehicle, native::Guid owner,
+                       std::uint64_t model, ULONGLONG now, bool manual, bool combined = false) noexcept {
+    job = {vehicle, owner, model, {}, manual, combined};
+    job.watch.start(now, !manual);
+    job.message = combined ? "Ownership flags sent; checking and removing tracker" : "Checking and removing tracker";
+}
+native::EntitySpawn entity_spawn;
+std::array<Handler,native::ped_spawn::required.size()> ped_spawn_handlers{};
+native::ped_spawn::Registry ped_registry;
 Handler original_ped = nullptr;
 std::atomic_bool busy{false};
 Log bridge_log = nullptr;
-ULONGLONG last_attempt = 0;
-std::int32_t last_frame = -1;
+vi_sampling::Cadence sampling_cadence;
 std::uint64_t samples = 0;
 unsigned clock_samples = 0;
 std::int32_t validated_script_thread = 0;
@@ -930,6 +1204,26 @@ bool read_ped(native::Context* c, native::Guid* g) noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+native::Error black_hole_backend(void*,native::Hash h,native::Context& c) noexcept {
+    if(!enabled.load()||!writes.load()||!black_hole_ready.load())return native::Error::disabled;
+    for(size_t j=0;j<vi_black_hole::required.size();++j)if(vi_black_hole::required[j]==h){
+        if(!black_hole_handlers[j])return native::Error::unknown_hash;
+        if(!guarded(black_hole_handlers[j],&c)){black_hole_ready.store(false);return native::Error::backend_fault;}
+        return native::Error::ok;
+    }
+    return native::Error::unknown_hash;
+}
+native::Error custom_underglow_backend(void*,native::Hash h,native::Context& c) noexcept {
+    if(!enabled.load()||!writes.load()||!custom_underglow_ready.load())return native::Error::disabled;
+    for(std::size_t j=0;j<vi_custom_underglow::hashes.size();++j)if(h==vi_custom_underglow::hashes[j]){
+        if(!custom_underglow_handlers[j])return native::Error::unknown_hash;
+        if(!guarded(custom_underglow_handlers[j],&c)){
+            if(j==2)custom_dimensions_ready.store(false);else custom_underglow_ready.store(false);
+            if(bridge_log)bridge_log(j==2?"Custom underglow: dimensions fault; using default placement":"Custom underglow: native fault; draw disabled");
+            return native::Error::backend_fault;
+        }return native::Error::ok;
+    }return native::Error::unknown_hash;
 }
 native::Error backend(void*, native::Hash h, native::Context& c) noexcept {
     if (!enabled.load())
@@ -1110,6 +1404,11 @@ native::Error backend(void*, native::Hash h, native::Context& c) noexcept {
                 }
                 return native::Error::ok;
             }
+    if(writes.load()&&ped_spawn_ready.load())
+        for(std::size_t i=0;i<ped_spawn_handlers.size();++i)if(native::ped_spawn::required[i].hash==h){
+            if(!ped_spawn_handlers[i]||!guarded(ped_spawn_handlers[i],&c)){ped_spawn_ready.store(false);return native::Error::backend_fault;}
+            return native::Error::ok;
+        }
     if (writes.load() && vehicle_ready.load())
         for (std::size_t i = 0; i < vehicle_handlers.size(); ++i)
             if (native::vehicle_anchors[i].hash == h) {
@@ -1142,17 +1441,35 @@ native::Error backend(void*, native::Hash h, native::Context& c) noexcept {
             }
     return native::Error::unknown_hash;
 }
+native::Error teleport_backend(void*,native::Hash h,native::Context& c) noexcept {
+    if(!enabled.load())return native::Error::disabled;
+    if(h==native::anchors[4].hash)return backend(nullptr,h,c);
+    for(size_t i=0;i<teleport_handlers.size();++i)if(vi_teleport::required[i].hash==h){
+        if(!teleport_handlers[i]||!(teleport_mask.load()&(1u<<i)))return native::Error::unknown_hash;
+        if(!guarded(teleport_handlers[i],&c)){teleport_mask.fetch_and(~(1u<<i));return native::Error::backend_fault;}
+        return native::Error::ok;
+    }return native::Error::unknown_hash;
+}
 void fault() noexcept {
     writes.store(false);
     enabled.store(false);
+    cancel_banking();
     status.store("read-only probe stopped; restart with off");
     if (bridge_log)
         bridge_log("Native read-only probe failed validation or faulted; further calls disabled");
 }
-void update_spawn(native::VehicleSpawn::Update u) noexcept {
-    using S = native::VehicleSpawn::ResultState;
+void update_spawn(native::EntitySpawn::Update u) noexcept {
+    using S = native::EntitySpawn::ResultState;
     if (u.state == S::Idle)
         return;
+    if(ped_spawn_request.load()){
+        ped_spawn_status.store(u.message);if(bridge_log)bridge_log(u.message);
+        if(u.state==S::Success){++ped_spawn_completed;ped_registry.add(u.spawned_ped,u.model);ped_spawned_count.store(ped_registry.count);ped_spawn_request.store(false);spawn_busy.store(false);}
+        if(u.state==S::Failed){++ped_spawn_failed;ped_spawn_request.store(false);spawn_busy.store(false);}
+        if(u.state==S::Blocked){++ped_spawn_failed;ped_spawn_ready.store(false);spawn_ready.store(false);spawn_busy.store(true);}
+        return;
+    }
+    if(native::valid_ped(u.vehicle)){std::lock_guard lock(black_hole_mutex);black_hole_controller.protect_vehicle(u.vehicle);}
     vehicle_status.store(u.message);
     if (bridge_log)
         bridge_log(u.message);
@@ -1187,16 +1504,138 @@ void update_spawn(native::VehicleSpawn::Update u) noexcept {
         spawn_busy.store(true);
     }
 }
+bool drive_manual_input() noexcept {
+    DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);if(pid!=GetCurrentProcessId())return false;
+    for(int key:std::array<int,9>{'W','A','S','D',VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,VK_SPACE})if(GetAsyncKeyState(key)&0x8000)return true;
+    using GetState=DWORD (WINAPI*)(DWORD,XINPUT_STATE*);
+    static const auto get_state=[]() noexcept -> GetState {
+        for(const wchar_t* dll:{L"xinput1_4.dll",L"xinput9_1_0.dll",L"xinput1_3.dll"}){
+            const auto module=GetModuleHandleW(dll);if(module)if(auto f=GetProcAddress(module,"XInputGetState"))return reinterpret_cast<GetState>(f);}
+        return nullptr;
+    }();
+    if(get_state)for(DWORD j=0;j<4;++j){XINPUT_STATE state{};if(get_state(j,&state)==ERROR_SUCCESS){const auto& p=state.Gamepad;
+        if(std::abs(int(p.sThumbLX))>12000||std::abs(int(p.sThumbLY))>12000||p.bLeftTrigger>100||p.bRightTrigger>100)return true;}}
+    return false;
+}
+struct TuningPort {
+    native::Invoker& inv;
+    static native::Guid guid(vehicle_tuning::Target t) noexcept {return {t.low,t.high};}
+    vehicle_tuning::Slots slots(vehicle_tuning::Target t) noexcept {return vehicle_tracker_reader.read_list<256>(guid(t));}
+    vehicle_tuning::Parts parts(vehicle_tuning::Target t,std::uint32_t slot) noexcept {return vehicle_tracker_reader.read_list<2048>(guid(t),slot);}
+    std::optional<std::uint32_t> read(vehicle_tuning::Target t,std::uint32_t slot) noexcept {
+        std::uint32_t item=0;if(!vehicle_tracker_reader.read_slot(guid(t),slot,item))return std::nullopt;return item;
+    }
+    std::optional<std::uint32_t> rgb(std::uint32_t item) noexcept {return native::purchasable_paint_rgb(inv,item);}
+    bool fit(vehicle_tuning::Target t,std::uint32_t item) noexcept {return native::fit_vehicle_part(inv,guid(t),item);}
+    bool remove(vehicle_tuning::Target t,std::uint32_t item) noexcept {
+        return bool(inv.invoke<void>(native::vehicle_feature_anchors[native::VRemovePart].hash,guid(t),item));
+    }
+};
+void publish_tuning() noexcept {
+    std::lock_guard lock(tuning_view_mutex);tuning_published=tuning_controller.view();
+}
+bool apply_factory_neon(native::Invoker& inv,GameSnapshot& s,std::uint64_t packed,bool illuminate) noexcept {
+    const native::Guid current{s.vehicle_low,s.vehicle_high};
+    std::uintptr_t address=0;
+    if(!s.vehicle_valid||!vi_neon::valid(packed)||!vehicle_tracker_reader.resolve_vehicle_address(current,address)){
+        vehicle_status.store("Underglow target or settings unavailable");return false;
+    }
+    const auto mask=unsigned(packed>>24);
+    if(const auto error=vehicle_neon_controller.preflight_error(address,mask!=0,illuminate)){vehicle_status.store(error);return false;}
+    const auto result=vi_neon::apply(packed,illuminate,
+        [&](const auto& c){return vehicle_neon_controller.set_flags(address,c,illuminate);},
+        [&](const auto& c){return vehicle_neon_controller.set_channels(address,c);},
+        [&](vi_neon::Rgb rgb){return vehicle_neon_controller.set_colour(address,rgb[0],rgb[1],rgb[2]);},
+        [&]{return vehicle_neon_controller.illuminate(address);},
+        [&]() -> std::optional<bool>{
+            if(!(vehicle_optional_action_ready.load()&(1u<<native::VSuppressNeons)))return std::nullopt;
+            return bool(inv.invoke<void>(native::vehicle_optional_action_anchors[native::VSuppressNeons].hash,current,false));
+        },
+        [&]{const auto actual=vehicle_neon_controller.read_channels(address);
+            s.vehicle_neon_readback_valid=actual.has_value();s.vehicle_neon_live_mask=actual.value_or(0);return actual;});
+    const bool ok=vi_neon::complete(result,mask,illuminate)&&vi_neon::confirmed(result,mask);
+    vehicle_status.store(ok?(mask?"Underglow channels confirmed; RGB sent, visual check needed":"Underglow channels off confirmed"):
+        !vi_neon::complete(result,mask,illuminate)?"Underglow dispatch incomplete":"Underglow channel readback unconfirmed");
+    if(bridge_log){
+        char msg[200]{};std::snprintf(msg,sizeof(msg),"Underglow requested=%u flags=%d channels=%d rgb=%d lights=%d actual=%d",
+            mask,int(result.flags),int(result.channels),int(result.colour),int(result.lighting),result.actual?int(*result.actual):-1);
+        bridge_log(msg);
+    }
+    return ok;
+}
 void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONGLONG now) noexcept {
-    if (!vehicle_ready.load()) { auto_repair_requested.store(false); auto_protect_requested.store(false); return; }
+    if (!vehicle_ready.load()) { auto_repair_requested.store(false); auto_protect_requested.store(false); std::lock_guard lock(auto_drive_mutex);auto_drive_controller.suspend();return; }
+
+    static ULONGLONG last_registry_prune=0;
+    if(writes.load()&&ped_spawn_ready.load()&&ped_registry.count&&now-last_registry_prune>=1000){
+        last_registry_prune=now;
+        ped_registry.prune([&](const native::ped_spawn::Record& r){
+            if(native::same(r.entity,ped))return 0;
+            auto exists=inv.invoke<bool>(native::vh(native::VExists),r.entity);if(!exists)return -1;if(!exists.value)return 0;
+            auto model=inv.invoke<uint64_t>(native::anchors[7].hash,r.entity);if(!model)return -1;return model.value==r.model?1:0;
+        });
+        ped_spawned_count.store(ped_registry.count);
+    }
     if (!native::read_vehicle(inv, ped, s)) {
         vehicle_ready.store(false);
         spawn_ready.store(false);
         vehicle_grip_requested.store(false);
         vehicle_status.store("vehicle readback failed; restart game");
+        {std::lock_guard lock(auto_drive_mutex);auto_drive_controller.suspend();}
         if (bridge_log)
             bridge_log("Vehicle diagnostics failed; backend disabled");
         return;
+    }
+    if(s.vehicle_valid&&speedometer_requested.load()&&(vehicle_optional_action_ready.load()&(1u<<native::VReadFuel))){
+        if(const auto fraction=native::read_fuel_fraction(inv,{s.vehicle_low,s.vehicle_high}))
+            s.vehicle_fuel_fraction=*fraction;
+    }
+    {std::lock_guard lock(auto_drive_mutex);
+        auto ds=drive_sample(s);ds.ready=s.player_valid&&s.extras_valid&&s.health>0&&writes.load();ds.vehicle=s.vehicle_valid;
+        vi_auto_drive::Port drive{inv,drive_manual_input};
+        auto_drive_controller.tick(drive,ds,vi_auto_drive::capabilities(vehicle_optional_action_ready.load(),vehicle_physics_native_ready.load()));
+    }
+    s.vehicle_neon_readback_valid=false;
+    if(s.vehicle_valid && vehicle_neon_controller.channels_available()) {
+        std::uintptr_t address=0;
+        if(vehicle_tracker_reader.resolve_vehicle_address({s.vehicle_low,s.vehicle_high},address))
+            if(const auto actual=vehicle_neon_controller.read_channels(address)) {
+                s.vehicle_neon_live_mask=*actual;s.vehicle_neon_readback_valid=true;
+            }
+    }
+    const auto vt=tuning_target(s);
+    tuning_controller.bind(vt);
+    if(teleport_busy.load()){publish_tuning();return;}
+    TuningPort tuning_port{inv};
+    tuning_controller.tick(tuning_port,now);
+    if(tuning_controller.take_changed()&&bridge_log)bridge_log(tuning_controller.view().message);
+    publish_tuning();
+    if((s.vehicle_valid||!s.in_vehicle)&&neon_follow.due(vt,now,neon_follow_enabled.load())&&
+        native::road_vehicle_model(s.vehicle_model)&&vehicle_neon_controller.integrated_available()){
+
+        const auto ok=apply_factory_neon(inv,s,neon_follow.packed,neon_follow.illuminate);
+        if(bridge_log)bridge_log(ok?"Saved factory neon profile applied to current vehicle":"Saved factory neon profile unconfirmed on current vehicle");
+    }
+    s.vehicle_neon_profile_valid=neon_follow.valid;
+    s.vehicle_neon_profile=neon_follow.packed;
+    if(custom_neon_follow_enabled.load()&&custom_neon_armed.load()&&custom_underglow_ready.load()){
+        std::lock_guard lock(custom_underglow_mutex);
+        if(custom_neon_armed.load()&&custom_neon_follow_enabled.load()){
+            auto& carry=custom_neon_carry;
+            if(!s.in_vehicle){carry.target.low=carry.target.high=carry.target.model=0;carry.attempted=false;carry.since=0;}
+            else if(vt.valid()){
+                if(vt.ped_low!=carry.target.ped_low||vt.ped_high!=carry.target.ped_high){
+                    custom_neon_armed.store(false);custom_underglow_controller.stop("Custom underglow stopped: character changed");publish_custom_underglow();
+                }else if(vt!=carry.target){carry.target=vt;carry.since=now;carry.attempted=false;}
+                else if(!carry.attempted&&now-carry.since>=300){
+                    carry.attempted=true;
+                    if(native::road_vehicle_model(vt.model)){
+                        custom_underglow_controller.start(carry.settings,ped,{vt.low,vt.high},vt.model,now);
+                        publish_custom_underglow();
+                    }
+                }
+            }
+        }
     }
     if (auto_repair_requested.load()) {
         const native::Guid current{s.vehicle_low, s.vehicle_high};
@@ -1222,27 +1661,10 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
             }
         }
     }
-    if (vehicle_cruise_requested.load()) {
-        const native::Guid current{s.vehicle_low, s.vehicle_high};
-        const auto driver_now = s.vehicle_valid && native::same(ped, vehicle_cruise_ped) &&
-            native::same(current, vehicle_cruise_vehicle)
-                ? inv.invoke<native::Guid>(native::vehicle_physics_anchors[native::VGetDriver].hash, current, -1)
-                : native::Result<native::Guid>{};
-        if (!s.vehicle_valid || s.health <= 0 || !native::same(ped, vehicle_cruise_ped) ||
-            !native::same(current, vehicle_cruise_vehicle) || !driver_now || !native::same(driver_now.value, ped)) {
-            if (vehicle_optional_action_ready.load() & native::vehicle_cruise_stop_ready_mask)
-                inv.invoke<void>(native::vehicle_optional_action_anchors[native::VClearPedTasks].hash,
-                                vehicle_cruise_ped, false, false);
-            vehicle_cruise_requested.store(false);
-            vehicle_cruise_ped = {};
-            vehicle_cruise_vehicle = {};
-            vehicle_status.store("AI cruise stopped: driver or vehicle changed");
-        }
-    }
 
-    if (vehicle_spawn.active() && !vehicle_spawn.blocked()) {
-        auto update = vehicle_spawn.tick(inv, ped, s, now, ownership_ready.load());
-        if (update.state == native::VehicleSpawn::ResultState::Success && native::valid_ped(update.vehicle)) {
+    if (entity_spawn.active() && !entity_spawn.blocked()) {
+        auto update = entity_spawn.tick(inv, ped, s, now, ownership_ready.load());
+        if (update.state == native::EntitySpawn::ResultState::Success && native::valid_ped(update.vehicle)) {
             auto add_job = [&](auto& jobs) -> VehicleFeatureJob* {
                 auto slot = std::find_if(jobs.begin(), jobs.end(), [](const VehicleFeatureJob& j) { return !j.active; });
                 if (slot == jobs.end()) slot = jobs.begin();
@@ -1250,11 +1672,11 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
                 return &*slot;
             };
             if (no_key_on_spawn.load()) add_job(no_key_jobs);
-            if (no_tracker_on_spawn.load() &&
+            if (no_tracker_on_spawn.load() && update.model &&
                 (vehicle_feature_ready.load() & (1u << native::VRemovePart))) {
-                auto* job = add_job(tracker_jobs);
-                job->allow_fallback = true;
-                job->spawn_managed = true;
+                if (auto* slot = tracker_slot_for(update.vehicle, false))
+                    start_tracker_job(*slot, update.vehicle, ped, update.model, now, false);
+                else if (bridge_log) bridge_log("Spawned vehicle tracker watch skipped: already active or queue full");
             }
         }
         update_spawn(update);
@@ -1270,54 +1692,88 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
             else if (++job.next >= (sizeof(times) / sizeof(times[0]))) job.active = false;
         }
     }
+    const native::Guid current_tracker_vehicle{s.vehicle_low, s.vehicle_high};
+    native::tracker::Observation current_tracker{};
+    if (s.vehicle_valid) {
+        current_tracker = observe_tracker(inv, current_tracker_vehicle);
+        s.vehicle_tracker_state = static_cast<int>(current_tracker.presence);
+        s.vehicle_tracker_item = current_tracker.item;
+    }
+    using TrackerResult = native::tracker::Result;
     for (auto& job : tracker_jobs) {
-        if (!job.active) continue;
-        if (job.spawn_managed && !no_tracker_on_spawn.load()) { job.active = false; continue; }
-        auto exists = inv.invoke<bool>(native::vh(native::VExists), job.vehicle);
-        if (!exists || !exists.value) { job.active = false; continue; }
-        constexpr ULONGLONG times[] = {0, 250, 1500, 5000};
-        if (job.next >= sizeof(times) / sizeof(times[0]) || now < job.born + times[job.next]) continue;
-        std::uint32_t slot_item = 0;
-        const bool slot_known = vehicle_tracker_reader.read_tracker(job.vehicle, slot_item);
-        std::vector<std::uint32_t> fitted_items;
-        const bool items_known = read_vehicle_hash_array(inv, job.vehicle, native::VTrackerItems, fitted_items);
-        std::uint32_t seen = slot_item;
-        if (!seen && items_known)
-            for (auto item : fitted_items) if (tracker_item(item)) { seen = item; break; }
-        const bool state_known = slot_known || items_known;
-        const bool tracked = seen != 0;
-        if (state_known && !tracked) {
-            ++job.next;
-            if (job.next >= sizeof(times) / sizeof(times[0])) job.active = false;
+        if (!job.watch.active()) continue;
+        if (!job.manual && !no_tracker_on_spawn.load()) {
+            job.watch.result = TrackerResult::Cancelled;
+            job.message = "Spawn tracker check cancelled";
             continue;
         }
-        if (tracked) {
-            remove_vehicle_trackers(inv, job.vehicle, seen);
-            ++job.removes;
-        }
-        bool kit_has_tracker = false;
-        if (job.allow_fallback && !job.fallback_applied && (!state_known || tracked)) {
-            auto model = inv.invoke<std::uint64_t>(native::anchors[7].hash, job.vehicle);
-            const bool safe_model = model && tracker_fallback_allowed(model.value);
-            std::vector<std::uint32_t> possible;
-            if (read_vehicle_hash_array(inv, job.vehicle, native::VTrackerPossible, possible))
-                kit_has_tracker = std::any_of(possible.begin(), possible.end(), tracker_preset);
-            if (safe_model && (tracked || kit_has_tracker)) {
-                auto preset = clean_vehicle_preset(inv, job.vehicle, model.value);
-                if (preset && inv.invoke<void>(native::vehicle_tracker_anchors[native::VTrackerApplyPreset].hash,
-                                               job.vehicle, static_cast<std::uint64_t>(preset))) {
-                    job.fallback_applied = true;
-                    remove_vehicle_trackers(inv, job.vehicle);
+        const bool current = s.vehicle_valid && native::same(current_tracker_vehicle, job.vehicle);
+        if (s.health <= 0 || !native::same(ped, job.owner) ||
+            (job.manual && (!current || s.vehicle_model != job.model))) {
+            job.watch.result = TrackerResult::Cancelled;
+        } else if (job.watch.ready(now)) {
+            const auto exists = inv.invoke<bool>(native::vh(native::VExists), job.vehicle);
+            const auto model = exists && exists.value ? inv.invoke<std::uint64_t>(native::anchors[7].hash, job.vehicle)
+                                                       : native::Result<std::uint64_t>{};
+            if (!exists || !exists.value || !model || model.value != job.model) {
+                job.watch.result = TrackerResult::Cancelled;
+            } else {
+                const auto observed = current ? current_tracker : observe_tracker(inv, job.vehicle);
+                job.watch.tick(now, observed, [&] {
+                    return bool(native::modify_vehicle(inv, job.vehicle, {VehicleKind::RemoveTracker}));
+                }, [&] {
+                    if (job.manual || current || !tracker_fallback_allowed(job.model) ||
+                        !(vehicle_tracker_native_ready.load() & (1u << native::VTrackerApplyPreset))) return false;
+                    const auto preset = clean_vehicle_preset(inv, job.vehicle);
+                    if (!preset || !inv.invoke<void>(native::vehicle_tracker_anchors[native::VTrackerApplyPreset].hash,
+                                                     job.vehicle, static_cast<std::uint64_t>(preset))) return false;
                     if (bridge_log) {
                         char message[160]{};
                         std::snprintf(message, sizeof(message), "Spawned vehicle tracker fallback preset applied: %08X", preset);
                         bridge_log(message);
                     }
-                }
+                    return true;
+                });
             }
         }
-        ++job.next;
-        if (job.next >= sizeof(times) / sizeof(times[0])) job.active = false;
+        if (job.watch.active()) {
+            if (current) s.vehicle_tracker_working = true;
+            continue;
+        }
+        const auto result = job.watch.result;
+        const bool clear = result == TrackerResult::Clear;
+        const char* message = clear
+            ? (job.combined ? "Tracker clear confirmed; ownership flags sent (sale eligibility unverified)"
+                            : job.watch.attempts ? "Tracker removal confirmed" : "Tracker absence confirmed")
+            : result == TrackerResult::StillFitted
+                ? (job.combined ? "Tracker still fitted; ownership flags sent" : "Tracker still fitted after removal attempts")
+            : result == TrackerResult::Unconfirmed
+                ? (job.combined ? "Tracker removal unconfirmed; ownership flags sent" : "Tracker removal unconfirmed: no reliable empty-slot readback")
+            : result == TrackerResult::Cancelled
+                ? (job.combined ? "Tracker verification cancelled; ownership flags sent" : "Tracker removal cancelled: target changed or unavailable")
+                : (job.combined ? "Tracker native fault; ownership flags sent" : "Tracker removal native fault");
+        job.message = message;
+        if (job.manual) {
+            if (clear) ++vehicle_completed;
+            else ++vehicle_failed;
+            vehicle_status.store(message);
+        }
+        if (bridge_log) {
+            char line[256]{};
+            std::snprintf(line, sizeof(line), "Tracker %s %016llX:%016llX (%u removal rounds): %s",
+                          job.manual ? "manual" : "spawn",
+                          static_cast<unsigned long long>(job.vehicle.low),
+                          static_cast<unsigned long long>(job.vehicle.high), job.watch.attempts, message);
+            bridge_log(line);
+        }
+    }
+    if (s.vehicle_valid) {
+        const TrackerJob* recent = nullptr;
+        for (const auto& entry : tracker_jobs)
+            if (native::same(entry.vehicle, current_tracker_vehicle) && native::same(entry.owner, ped) &&
+                entry.model == s.vehicle_model && (!recent || entry.watch.born > recent->watch.born))
+                recent = &entry;
+        if (recent) s.vehicle_tracker_status = recent->message;
     }
     if (infinite_fuel_vehicle.low || infinite_fuel_vehicle.high) {
         const native::Guid current{s.vehicle_low, s.vehicle_high};
@@ -1351,13 +1807,15 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         return;
     bool valid = job.ped_lo == ped.low && job.ped_hi == ped.high && now >= job.stamp &&
                  now - job.stamp <= 2000 && s.health > 0 && vehicle_ready.load();
-    if (job.action.kind == VehicleKind::Spawn) {
-        if (valid && spawn_ready.load() && !s.in_vehicle && !vehicle_spawn.active())
-            update_spawn(vehicle_spawn.begin(inv, ped, job.action, now));
+    if (job.action.kind == VehicleKind::Spawn || job.action.kind==VehicleKind::SpawnPed) {
+        const bool ped_job=job.action.kind==VehicleKind::SpawnPed;
+        if (valid && spawn_ready.load() && (!ped_job||ped_spawn_ready.load()) && !s.in_vehicle && !entity_spawn.active())
+            update_spawn(entity_spawn.begin(inv, ped, job.action, now));
         else {
             ++vehicle_failed;
-            spawn_busy.store(vehicle_spawn.active());
-            vehicle_status.store("spawn rejected; player changed or not on foot");
+            if(ped_job){++ped_spawn_failed;ped_spawn_status.store("ped spawn rejected; player changed or not on foot");if(!entity_spawn.active())ped_spawn_request.store(false);}
+            else vehicle_status.store("spawn rejected; player changed or not on foot");
+            spawn_busy.store(entity_spawn.active());
         }
         return;
     }
@@ -1371,7 +1829,33 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         return;
     }
     const bool same_vehicle = valid && s.vehicle_valid && s.vehicle_low == job.vehicle_lo && s.vehicle_high == job.vehicle_hi;
-    if (job.action.kind == VehicleKind::PresetNext || job.action.kind == VehicleKind::PresetPrevious) {
+    if(tuning_controller.view().busy&&(job.action.kind==VehicleKind::PresetNext||job.action.kind==VehicleKind::PresetPrevious||
+        job.action.kind==VehicleKind::PresetSelect||job.action.kind==VehicleKind::RemoveTracker||job.action.kind==VehicleKind::MarkOwnedRemoveTracker)){
+        ++vehicle_failed;vehicle_status.store("Finish current tuning transaction before changing vehicle presets or tracker");return;
+    }
+    if(tuning_action(job.action.kind)){
+        if(!same_vehicle||job.model!=s.vehicle_model||!vehicle_tracker_reader.lists_available()||
+            (job.action.kind==VehicleKind::TuningPaint&&!(vehicle_optional_action_ready.load()&(1u<<native::VVehiclePaintRgb)))||
+            (tuning_mutation(job.action.kind)&&(!(vehicle_optional_action_ready.load()&(1u<<native::VFitVehiclePart))||
+                                                !(vehicle_feature_ready.load()&(1u<<native::VRemovePart))))){
+            ++vehicle_failed;vehicle_status.store("Tuning request rejected: target or native unavailable");return;
+        }
+        bool accepted=false;const auto value=job.action.model;
+        switch(job.action.kind){
+        case VehicleKind::TuningSlots:accepted=tuning_controller.inspect(tuning_port);break;
+        case VehicleKind::TuningParts:accepted=tuning_controller.select(tuning_port,static_cast<std::uint32_t>(value));break;
+        case VehicleKind::TuningFit:accepted=tuning_controller.fit(tuning_port,vehicle_tuning::slot_of(value),vehicle_tuning::item_of(value),now);break;
+        case VehicleKind::TuningRestore:accepted=tuning_controller.restore(tuning_port,static_cast<std::uint32_t>(value),now);break;
+        case VehicleKind::TuningPaint:accepted=tuning_controller.paint(tuning_port,vehicle_tuning::slot_of(value),vehicle_tuning::item_of(value));break;
+        case VehicleKind::TuningUpgrade:accepted=tuning_controller.batch(tuning_port,false);break;
+        case VehicleKind::TuningRestoreAll:accepted=tuning_controller.batch(tuning_port,true);break;
+        default:break;
+        }
+        if(!accepted){++vehicle_failed;vehicle_status.store("Tuning request rejected: slot unavailable, incompatible, unreadable or busy");}
+        else vehicle_status.store(tuning_controller.view().message);
+        publish_tuning();return;
+    }
+    if (job.action.kind == VehicleKind::PresetNext || job.action.kind == VehicleKind::PresetPrevious || job.action.kind==VehicleKind::InspectPresets || job.action.kind==VehicleKind::PresetSelect) {
         if (!same_vehicle) {
             ++vehicle_failed;
             vehicle_status.store("preset request rejected; vehicle changed");
@@ -1380,13 +1864,19 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         const native::Guid current{s.vehicle_low, s.vehicle_high};
         std::vector<std::uint32_t> possible;
         const bool list_read = read_vehicle_hash_array(inv, current, native::VTrackerPossible, possible);
+        VehicleVariants cache{};
+        if(list_read){cache.low=current.low;cache.high=current.high;cache.valid=true;for(auto hash:possible)if(native::select_vehicle_preset(possible,hash)&&cache.count<cache.hashes.size()&&std::find(cache.hashes.begin(),cache.hashes.begin()+cache.count,hash)==cache.hashes.begin()+cache.count)cache.hashes[cache.count++]=hash;}
+        AcquireSRWLockExclusive(&sample_lock);variant_cache=cache;ReleaseSRWLockExclusive(&sample_lock);
+        if(job.action.kind==VehicleKind::InspectPresets){if(list_read){++vehicle_completed;vehicle_status.store("Factory preset list read");}else{++vehicle_failed;vehicle_status.store("Factory preset list unavailable");}return;}
         std::uint32_t current_preset = 0, selected = 0;
         if (list_read) {
             for (const auto& entry : vehicle_preset_memory)
                 if (entry.valid && native::same(entry.vehicle, current)) { current_preset = entry.preset; break; }
         }
         const bool next = job.action.kind == VehicleKind::PresetNext;
-        const bool chosen = list_read && native::cycle_vehicle_preset(possible, current_preset, next, selected);
+        const bool direct=job.action.kind==VehicleKind::PresetSelect;
+        if(direct)selected=static_cast<uint32_t>(job.action.model);
+        const bool chosen=list_read&&(direct?native::select_vehicle_preset(possible,selected):native::cycle_vehicle_preset(possible,current_preset,next,selected));
         const bool applied = chosen && bool(inv.invoke<void>(
             native::vehicle_tracker_anchors[native::VTrackerApplyPreset].hash, current,
             static_cast<std::uint64_t>(selected)));
@@ -1399,7 +1889,7 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
             }
             *slot = {current, selected, true};
             ++vehicle_completed;
-            vehicle_status.store(next ? "next vehicle preset applied" : "previous vehicle preset applied");
+            vehicle_status.store(direct?"Selected factory preset dispatched (visual verification needed)":next ? "next vehicle preset applied" : "previous vehicle preset applied");
             if (bridge_log) {
                 char message[128]{};
                 std::snprintf(message, sizeof(message), "Vehicle preset applied: %08X", selected);
@@ -1411,29 +1901,36 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         }
         return;
     }
+    if(job.action.kind==VehicleKind::NeonApply){
+        if(!same_vehicle){++vehicle_failed;vehicle_status.store("Underglow rejected: vehicle changed");return;}
+        if(!apply_factory_neon(inv,s,job.action.model,job.action.on)){++vehicle_failed;return;}
+        ++vehicle_completed;
+        neon_follow.remember(tuning_target(s),job.action.model,job.action.on);
+        s.vehicle_neon_profile_valid=neon_follow.valid;s.vehicle_neon_profile=neon_follow.packed;
+        return;
+    }
     if (job.action.kind == VehicleKind::NeonChannels || job.action.kind == VehicleKind::NeonColour) {
-        std::uintptr_t vehicle_address = 0;
-        const native::Guid current{s.vehicle_low, s.vehicle_high};
-        bool ok = same_vehicle && vehicle_tracker_reader.resolve_vehicle_address(current, vehicle_address);
-        if (ok && job.action.kind == VehicleKind::NeonChannels) {
-            const auto mask = static_cast<std::uint8_t>(job.action.model & 0x0f);
-            const std::array<bool, 4> channels{
-                (mask & 1u) != 0, (mask & 2u) != 0, (mask & 4u) != 0, (mask & 8u) != 0};
-            ok = vehicle_neon_controller.set_channels(vehicle_address, channels);
-        } else if (ok) {
-            const auto rgb = static_cast<std::uint32_t>(job.action.model);
-            ok = vehicle_neon_controller.set_colour(vehicle_address,
-                static_cast<std::uint8_t>((rgb >> 16) & 0xff),
-                static_cast<std::uint8_t>((rgb >> 8) & 0xff),
-                static_cast<std::uint8_t>(rgb & 0xff));
+        std::uintptr_t address=0;
+        const native::Guid current{s.vehicle_low,s.vehicle_high};
+        if(!same_vehicle || !vehicle_tracker_reader.resolve_vehicle_address(current,address)) {
+            ++vehicle_failed;vehicle_status.store("Underglow rejected: vehicle changed or unavailable");
+            if(bridge_log)bridge_log("Underglow rejected: vehicle changed or address resolution failed");return;
         }
-        if (ok) {
-            ++vehicle_completed;
-            vehicle_status.store(job.action.kind == VehicleKind::NeonChannels
-                ? "vehicle neon channels applied" : "vehicle neon colour applied");
+        auto refresh=[&] {
+            const auto actual=vehicle_neon_controller.read_channels(address);
+            s.vehicle_neon_readback_valid=actual.has_value();s.vehicle_neon_live_mask=actual.value_or(0);
+            return actual;
+        };
+        auto set_rgb=[&](vi_neon::Rgb rgb){return vehicle_neon_controller.set_colour(address,rgb[0],rgb[1],rgb[2]);};
+        if(job.action.kind==VehicleKind::NeonChannels) {
+            const auto mask=unsigned(job.action.model);
+            const auto ok=vehicle_neon_controller.set_channels(address,vi_neon::channels(mask));
+            const auto actual=refresh();
+            if(ok&&actual&&*actual==mask){++vehicle_completed;vehicle_status.store("Underglow channels confirmed");}
+            else{++vehicle_failed;vehicle_status.store(ok?"Underglow channels sent; not confirmed":"Underglow channel request refused");}
         } else {
-            ++vehicle_failed;
-            vehicle_status.store("vehicle neon request refused; build, vehicle or component check failed");
+            if(set_rgb(vi_neon::colour(job.action.model))){++vehicle_completed;vehicle_status.store("Underglow RGB sent; readback unavailable");}
+            else{++vehicle_failed;vehicle_status.store("Underglow RGB request refused");}
         }
         return;
     }
@@ -1475,23 +1972,6 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         }
         return;
     }
-    if (job.action.kind == VehicleKind::Cruise) {
-        const native::Guid current{s.vehicle_low, s.vehicle_high};
-        const auto model = inv.invoke<std::uint64_t>(native::anchors[7].hash, current);
-        const bool eligible = same_vehicle && model && native::road_vehicle_model(model.value);
-        const bool ok = eligible && native::set_vehicle_cruise(inv, ped, current, job.action.value, job.action.on);
-        if (ok) {
-            vehicle_cruise_requested.store(job.action.on);
-            vehicle_cruise_ped = job.action.on ? ped : native::Guid{};
-            vehicle_cruise_vehicle = job.action.on ? current : native::Guid{};
-            ++vehicle_completed;
-            vehicle_status.store(job.action.on ? "AI cruise started" : "AI cruise stopped");
-        } else {
-            ++vehicle_failed;
-            vehicle_status.store("AI cruise refused; requires a supported road vehicle and driver seat");
-        }
-        return;
-    }
     if (job.action.kind == VehicleKind::InfiniteFuel) {
         if (!same_vehicle) { ++vehicle_failed; vehicle_status.store("infinite fuel rejected; vehicle changed"); return; }
         infinite_fuel_requested.store(job.action.on);
@@ -1530,18 +2010,39 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
         }
         return;
     }
-    if (same_vehicle && native::modify_vehicle(inv, {s.vehicle_low, s.vehicle_high}, job.action)) {
-        if (job.action.kind == VehicleKind::RemoveTracker) {
-            auto slot = std::find_if(tracker_jobs.begin(), tracker_jobs.end(), [](const VehicleFeatureJob& item) { return !item.active; });
-            if (slot == tracker_jobs.end()) slot = tracker_jobs.begin();
-            *slot = {{s.vehicle_low, s.vehicle_high}, now, 0, true};
+    const bool combined = job.action.kind == VehicleKind::MarkOwnedRemoveTracker;
+    if (job.action.kind == VehicleKind::RemoveTracker || combined) {
+        const native::Guid current{s.vehicle_low, s.vehicle_high};
+        auto* slot = same_vehicle && s.vehicle_model &&
+                     (vehicle_feature_ready.load() & (1u << native::VRemovePart)) ? tracker_slot_for(current, true) : nullptr;
+        if (!slot || (combined && !ownership_ready.load())) {
+            ++vehicle_failed;
+            vehicle_status.store("Tracker request rejected: vehicle changed, unavailable or already being checked");
+            return;
         }
+        if (combined) {
+            { std::lock_guard lock(black_hole_mutex); black_hole_controller.protect_vehicle(current); }
+            if (!native::modify_vehicle(inv, current, {VehicleKind::MarkOwned})) {
+                ++vehicle_failed;
+                vehicle_status.store("Tracker request stopped: ownership flags failed or only partially sent");
+                return;
+            }
+        }
+        start_tracker_job(*slot, current, ped, s.vehicle_model, now, true, combined);
+        s.vehicle_tracker_working = true;
+        s.vehicle_tracker_status = slot->message;
+        vehicle_status.store(slot->message);
+        return;
+    }
+    if(same_vehicle&&job.action.kind==VehicleKind::MarkOwned){std::lock_guard lock(black_hole_mutex);black_hole_controller.protect_vehicle({s.vehicle_low,s.vehicle_high});}
+    if (same_vehicle && native::modify_vehicle(inv, {s.vehicle_low, s.vehicle_high}, job.action)) {
         ++vehicle_completed;
-        vehicle_status.store(job.action.kind == VehicleKind::MarkOwned
+        const auto verified=native::verify_vehicle_apply(inv,{s.vehicle_low,s.vehicle_high},job.action);
+        vehicle_status.store(verified==feedback::Verification::Match?feedback::vehicle_success(job.action.kind):
+                             verified==feedback::Verification::Mismatch?"Vehicle action dispatched; readback mismatch":
+                             job.action.kind == VehicleKind::MarkOwned
                                  ? "ownership flags sent; sale eligibility unverified"
-                                 : job.action.kind == VehicleKind::RemoveTracker
-                                       ? "tracker removal sent; verifying vehicle component"
-                                       : job.action.kind == VehicleKind::FlipUpright
+                                 : job.action.kind == VehicleKind::FlipUpright
                                              ? "vehicle flipped upright"
                                              : job.action.kind == VehicleKind::FixTyres
                                                    ? "vehicle tyre repair requests sent"
@@ -1551,7 +2052,7 @@ void vehicle_tick(native::Invoker& inv, native::Guid ped, GameSnapshot& s, ULONG
                                                                ? "vehicle speed boosted by 15 m/s"
                                                                : "vehicle native returned; check effect");
         if (bridge_log)
-            bridge_log("Vehicle modification completed (native returned)");
+            bridge_log(vehicle_status.load());
     } else {
         ++vehicle_failed;
         vehicle_status.store("vehicle action rejected or faulted");
@@ -1679,7 +2180,7 @@ void stat_tick(native::Invoker& inv, native::Guid ped, ULONGLONG now, bool alive
         bridge_log(out.status);
 }
 void vehicle_grip_tick(native::Context* ctx) noexcept {
-    if (!vehicle_grip_requested.load()) return;
+    if (!vehicle_grip_requested.load()||teleport_busy.load()) return;
     if (!enabled.load() || !writes.load() || !vehicle_ready.load() || !vehicle_physics_ready.load()) {
         vehicle_grip_requested.store(false);
         return;
@@ -1731,7 +2232,7 @@ void vehicle_grip_tick(native::Context* ctx) noexcept {
         vehicle_status.store("vehicle grip native failed; disabled");
     }
 }
-// Run only inside the existing validated callback. Keep the gameplay tick untouched.
+
 void sample_speedometer(native::Context* ctx, ULONGLONG now) noexcept {
     if (!speedometer_requested.load() || !enabled.load() || !writes.load() ||
         !vehicle_ready.load() || !validated_script_thread) return;
@@ -1753,9 +2254,146 @@ void sample_speedometer(native::Context* ctx, ULONGLONG now) noexcept {
     auto speed = native::read_speedometer(inv, ped);
     speed.frame = frame.value;
     AcquireSRWLockExclusive(&sample_lock);
-    if (speedometer_requested.load() && enabled.load() && writes.load() && vehicle_ready.load())
-        speedometer_feed.publish(speed, GetTickCount64());
+    if (speedometer_requested.load() && enabled.load() && writes.load() && vehicle_ready.load()) {
+        const auto published_at=GetTickCount64();
+        if(sample_time&&published_at>=sample_time&&(vehicle_optional_action_ready.load()&(1u<<native::VReadFuel)))
+            attach_speedometer_fuel(speed,last_sample,published_at-sample_time);
+        speedometer_feed.publish(speed,published_at);
+    }
     ReleaseSRWLockExclusive(&sample_lock);
+}
+
+
+native::Error item_count_backend(void*,native::Hash hash,native::Context& c) noexcept {
+    if(!enabled.load()||!writes.load()||!item_tx_ready.load())return native::Error::disabled;
+    for(size_t j=0;j<vi::inventory::count_hashes.size();++j)if(vi::inventory::count_hashes[j]==hash){
+        if(!item_count_handlers[j])return native::Error::unknown_hash;
+        if(!guarded(item_count_handlers[j],&c)){item_tx_ready.store(false);return native::Error::backend_fault;}
+        return native::Error::ok;
+    }
+    return native::Error::unknown_hash;
+}
+void finish_item_grant(const char* message) noexcept {
+    item_grant_status.store(message);
+    item_completion.fetch_add(1);
+    if(bridge_log){char info[256]{};std::snprintf(info,sizeof(info),"Item %08X x%u: %d -> %d | %s",last_item_hash.load(),last_item_quantity.load(),item_before.load(),item_after.load(),message);bridge_log(info);}
+    item_grant_pending.store(false);
+}
+void process_item_grant(native::Guid ped,int health,ULONGLONG now) noexcept {
+    using namespace vi::inventory;
+    if(!item_grant_pending.load())return;
+    native::Invoker count_inv(item_count_backend,nullptr,4);
+    const bool usable=enabled.load()&&writes.load()&&health>0&&native::valid_ped(ped);
+    if(item_readback.active){
+        const auto count=usable&&ped.low==item_readback.owner.low&&ped.high==item_readback.owner.high?
+            read_count(count_inv,ped,item_readback.hash):std::optional<Count>{};
+        const auto result=item_readback.poll(ped,count,now,usable);
+        item_after.store(item_readback.after);
+        if(result!=Result::Waiting)finish_item_grant(message(result));
+        return;
+    }
+    ItemGrantJob job{};
+    AcquireSRWLockShared(&weapon_lock);job=item_job;ReleaseSRWLockShared(&weapon_lock);
+    if(!usable||job.ped_low!=ped.low||job.ped_high!=ped.high){finish_item_grant("Item grant cancelled: player unavailable or changed");return;}
+    if(!item_tx_ready.load()){finish_item_grant("Item transaction unavailable on this build");return;}
+    if(!allowed(job.hash,job.quantity)){finish_item_grant("Invalid consumable or quantity");return;}
+
+    if(now<job.queued_at)return;
+    const auto elapsed=now-job.queued_at;
+    if(elapsed>=preflight_window_ms){
+
+        finish_item_grant(item_before.load()>=0?item_grant_status.load():"Item grant expired before inventory check; not submitted");
+        return;
+    }
+    const auto count=probe_count(count_inv,ped,job.hash);
+    if(!count){
+        if(bridge_log){char msg[200]{};std::snprintf(msg,sizeof(msg),"Item inventory count probe: native ID=%08X error=%s | %s",
+            static_cast<unsigned>(count.value.id),native::error_name(count.error),count_message(count.stage));bridge_log(msg);}
+        finish_item_grant(count_message(count.stage));return;
+    }
+    const auto& before=count.value;
+    if(item_before.load()<0)item_preflight_id=before.id;
+    else if(item_preflight_id!=before.id){finish_item_grant("Item grant cancelled: player inventory changed");return;}
+    item_before.store(before.quantity);
+    const auto submitted=item_engine.submit(ped,before.id,job.hash,job.quantity);
+    if(submitted.result==SubmitResult::Fault)item_tx_ready.store(false);
+    const auto* msg=message(submitted);
+    if(bridge_log&&(submitted.result!=SubmitResult::NotReady||std::string_view(item_grant_status.load())!=msg)){
+        char info[256]{};
+        std::snprintf(info,sizeof(info),"Item inventory preflight: native ID=%08X internal ID=%08X | %s",
+            static_cast<unsigned>(before.id),static_cast<unsigned>(submitted.private_id),bind_message(submitted.stage));
+        bridge_log(info);
+    }
+    if(retry_preflight(submitted,elapsed)){item_grant_status.store(msg);return;}
+    if(submitted.result!=SubmitResult::Committed){finish_item_grant(msg);return;}
+    item_readback.begin(ped,job.hash,job.quantity,before,now);
+    item_grant_status.store(message(SubmitResult::Committed));
+}
+void sample_black_hole(native::Context* ctx,ULONGLONG now) noexcept {
+    if(!black_hole_ready.load()||!enabled.load()||!writes.load()||!validated_script_thread)return;
+    {std::lock_guard lock(black_hole_mutex);const auto b=black_hole_controller.status(true);if(!b.active&&!b.pending)return;}
+    native::Guid ped{};if(!read_ped(ctx,&ped)||!native::valid_ped(ped))return;
+    AcquireSRWLockShared(&sample_lock);auto s=last_sample;const auto stamp=sample_time;ReleaseSRWLockShared(&sample_lock);
+    if(!stamp||now<stamp||now-stamp>500||!s.player_valid||!s.extras_valid||s.health<=0||s.ped_low!=ped.low||s.ped_high!=ped.high)return;
+    native::Invoker inv(backend,nullptr,4);
+    auto thread=inv.invoke<int>(native::anchors[2].hash);if(!thread||thread.value!=validated_script_thread)return;
+    auto frame=inv.invoke<int>(native::anchors[1].hash);if(!frame)return;
+    s.frame=frame.value;s.writes_enabled=writes.load();
+    std::lock_guard lock(black_hole_mutex);
+    native::Invoker bh_inv(black_hole_backend,nullptr,4);
+    black_hole_controller.tick(bh_inv,s,black_hole_ready.load(),[](uint64_t addr,void* out,size_t n){return read(static_cast<std::uintptr_t>(addr),out,n);});
+}
+
+void sample_custom_underglow(native::Context* ctx,ULONGLONG now) noexcept {
+    if(!enabled.load()||!writes.load()||!custom_underglow_ready.load()||!validated_script_thread)return;
+    std::lock_guard lock(custom_underglow_mutex);
+    if(!custom_underglow_controller.active())return;
+
+    struct Publish {~Publish(){publish_custom_underglow();}} publish;
+    native::Guid ped{};if(!read_ped(ctx,&ped)||!native::valid_ped(ped))return;
+    native::Invoker inv(backend,nullptr,4);
+    const auto thread=inv.invoke<int>(native::anchors[2].hash);if(!thread||thread.value!=validated_script_thread){custom_underglow_controller.wrong_thread();return;}
+    AcquireSRWLockShared(&sample_lock);const auto s=last_sample;const auto stamp=sample_time;ReleaseSRWLockShared(&sample_lock);
+    if(!stamp||now<stamp||now-stamp>500||!s.player_valid||!s.extras_valid){custom_underglow_controller.pause();return;}
+    if(s.ped_low!=ped.low||s.ped_high!=ped.high||s.health<=0){custom_underglow_controller.stop("Custom underglow stopped: character changed");return;}
+    if(teleport_busy.load()){custom_underglow_controller.pause();return;}
+    const auto frame=inv.invoke<int>(native::anchors[1].hash);if(!frame){custom_underglow_controller.pause();return;}
+    if(!custom_underglow_controller.needs_frame(frame.value)){custom_underglow_controller.duplicate_frame();return;}
+    const auto in=inv.invoke<bool>(native::anchors[8].hash,ped,false,false,false);
+    if(!in||!in.value){custom_underglow_controller.stop("Custom underglow stopped: left vehicle");return;}
+    const auto vehicle=inv.invoke<native::Guid>(native::vh(native::VCurrent),ped,false);
+    if(!vehicle||!native::valid_ped(vehicle.value)){custom_underglow_controller.stop("Custom underglow stopped: vehicle unavailable");return;}
+    const auto exists=inv.invoke<bool>(native::vh(native::VExists),vehicle.value);
+    const auto model=inv.invoke<std::uint64_t>(native::anchors[7].hash,vehicle.value);
+    if(!exists||!exists.value||!model){custom_underglow_controller.stop("Custom underglow stopped: vehicle invalid");return;}
+    native::Invoker light_inv(custom_underglow_backend,nullptr,4);
+    const auto before=custom_underglow_controller.status(true).message;
+    custom_underglow_controller.tick(light_inv,ped,vehicle.value,model.value,frame.value,now,custom_dimensions_ready.load());
+    const auto live=custom_underglow_controller.status(true);
+    if(before!=live.message&&bridge_log)bridge_log(live.message);
+
+}
+
+
+struct WardrobeApi {
+    int worn(vi::wardrobe::Owner o,std::uint32_t i) noexcept {return wardrobe_engine.worn(o,i);}
+    int build(vi::wardrobe::Owner o,std::uint32_t i,vi::wardrobe::Key& k) noexcept {return wardrobe_engine.build(o,i,k);}
+    int resident(vi::wardrobe::Key k) noexcept {return wardrobe_engine.resident(k);}
+    int request(vi::wardrobe::Key k) noexcept {return wardrobe_engine.request(k);}
+    int wear(vi::wardrobe::Owner o,vi::wardrobe::Key k) noexcept {
+        if(!wardrobe_engine.ready()||!wardrobe_wear_handler)return -1;
+        native::Frame f(4);f.push(native::Guid{o.lo,o.hi});f.push(k.lo);f.push(k.hi);f.push(true);
+        if(!guarded(wardrobe_wear_handler,&f.context())){wardrobe_engine.disable();return -1;}
+        return f.result<int>()!=0?1:0;
+    }
+};
+void wardrobe_tick(const GameSnapshot& s,ULONGLONG now) noexcept {
+    std::lock_guard lock(wardrobe_mutex);WardrobeApi api;
+    const auto before=wardrobe_controller.status(true).message;
+    wardrobe_controller.tick(api,{s.ped_low,s.ped_high,s.vi_model_key},now,
+        wardrobe_engine.ready()&&wardrobe_wear_handler&&enabled.load()&&writes.load()&&s.player_valid&&s.extras_valid&&s.health>0&&!s.in_vehicle);
+    const auto after=wardrobe_controller.status(true).message;
+    if(before!=after&&bridge_log)bridge_log(after);
 }
 void sample(native::Context* ctx) noexcept {
     if (!enabled.load())
@@ -1763,9 +2401,10 @@ void sample(native::Context* ctx) noexcept {
     vehicle_grip_tick(ctx);
     auto now = GetTickCount64();
     sample_speedometer(ctx, now);
-    if (now - last_attempt < 250)
+    sample_black_hole(ctx,now);
+    sample_custom_underglow(ctx,now);
+    if (!sampling_cadence.due(now))
         return;
-    last_attempt = now;
     native::Guid ped{};
     if (!read_ped(ctx, &ped) || !native::valid_ped(ped))
         return;
@@ -1779,7 +2418,7 @@ void sample(native::Context* ctx) noexcept {
     }
     if (thread.value <= 0)
         return;
-    if (writes.load()) {
+    if (writes.load() || teleport_busy.load()) {
         if (!validated_script_thread)
             validated_script_thread = thread.value;
         if (thread.value != validated_script_thread)
@@ -1790,9 +2429,9 @@ void sample(native::Context* ctx) noexcept {
         fault();
         return;
     }
-    if (frame.value == last_frame)
+
+    if (!sampling_cadence.accept(now, frame.value))
         return;
-    last_frame = frame.value;
     native::Invoker inv(backend, nullptr, 4);
     auto timer = inv.invoke<int>(native::anchors[3].hash);
     if (!timer) {
@@ -1828,8 +2467,32 @@ void sample(native::Context* ctx) noexcept {
     s.z = p.coords.z;
     s.health = p.health;
     s.heading = p.heading;
-    s.model = p.model;
+    s.model = static_cast<std::uint32_t>(p.model);
+    s.vi_model_key = p.model;
     s.in_vehicle = p.in_vehicle;
+    native::Invoker tp_inv(teleport_backend,nullptr,4);
+    vi_teleport::Port tp{tp_inv};
+    const auto mover=(writes.load()||teleport_busy.load())?vi_teleport::select_mover(tp,ped,s.in_vehicle):vi_teleport::Mover{};
+    const auto mover_pos=!mover?native::Result<native::Vec3>{}:mover.vehicle?tp.position(mover.entity):native::Result<native::Vec3>{native::Error::ok,p.coords};
+    s.teleport_position_valid=mover_pos&&vi_teleport::valid(mover_pos.value);
+    if(s.teleport_position_valid){s.teleport_x=mover_pos.value.x;s.teleport_y=mover_pos.value.y;s.teleport_z=mover_pos.value.z;}
+    if(mover&&mover.vehicle&&s.teleport_position_valid){
+        s.teleport_vehicle_available=true;
+        s.teleport_vehicle_low=mover.entity.low;s.teleport_vehicle_high=mover.entity.high;
+        const auto model=inv.invoke<std::uint64_t>(native::anchors[7].hash,mover.entity);
+        s.teleport_vehicle_ground_available=model&&native::road_vehicle_model(model.value);
+    }
+    if(teleport_controller.active()){
+        auto result=vi_teleport::same_mover(mover,active_teleport_mover)
+            ?teleport_controller.tick(tp,mover.entity,writes.load()&&s.health>0,now)
+            :teleport_controller.cancel(tp);
+        if(result.done){
+            teleport_busy.store(false);action_status.store(result.message);
+            if(result.ok){++completed;if(teleport_controller.undo())undo_available.store(false);else{undo_origin=teleport_controller.origin();undo_mover=active_teleport_mover;undo_available.store(true);}}
+            else ++failed;
+        }
+    }
+    s.undo_teleport=undo_available.load()&&vi_teleport::same_mover(mover,undo_mover);
     if (writes.load()) {
         if (!native::read_extras(inv, ped, s)) {
             writes.store(false);
@@ -1932,7 +2595,7 @@ void sample(native::Context* ctx) noexcept {
             if (have) {
                 bool valid = job.lo == ped.low && job.hi == ped.high && now >= job.stamp &&
                              now - job.stamp <= 2000 && s.health > 0 &&
-                             !((job.action.kind == ActionKind::Teleport || job.action.kind == ActionKind::UndoTeleport || job.action.kind == ActionKind::TeleportWaypoint) && s.in_vehicle);
+                             !(job.action.kind==ActionKind::FreezePlayer&&teleport_controller.active());
                 if (valid && job.action.kind == ActionKind::NeverWanted) {
                     bool ok = s.wanted_cap_available && wanted_cap.set(inv, job.action.on);
                     never_wanted.store(wanted_cap.active());
@@ -1965,36 +2628,24 @@ void sample(native::Context* ctx) noexcept {
                             bridge_log(
                                 "Never Wanted request failed; cap restoration may require a game restart");
                     }
-                } else if (valid && job.action.kind == ActionKind::UndoTeleport) {
-                    if (undo_available.load() && native::execute_action(inv,ped,{ActionKind::Teleport,false,undo_origin.x,undo_origin.y,undo_origin.z},s)) {
-                        undo_available.store(false); ++completed; action_status.store("Return teleport sent; check position");
-                    } else { ++failed; action_status.store("Return teleport rejected"); }
-                } else if (valid && job.action.kind == ActionKind::TeleportWaypoint) {
+                } else if (valid && teleport_action(job.action.kind)) {
+                    const auto k=job.action.kind;
+                    vi_teleport::Port tp{tp_inv};
+                    native::Vec3 dest{job.action.x,job.action.y,job.action.z,0};
+                    const bool ground=k==ActionKind::TeleportGround||k==ActionKind::TeleportWaypoint;
+                    bool ok=!spawn_busy.load()&&!teleport_controller.active()&&vi_teleport::same_mover(mover,job.teleport_mover)&&s.teleport_position_valid&&
+                        (teleport_mask.load()&teleport_required(k))==teleport_required(k)&&
+                        (!mover.vehicle||(s.teleport_vehicle_available&&(!ground||s.teleport_vehicle_ground_available)));
+                    if(k==ActionKind::UndoTeleport){ok=ok&&undo_available.load()&&vi_teleport::same_mover(mover,undo_mover);dest=undo_origin;}
+                    if(k==ActionKind::TeleportWaypoint&&ok){auto wp=tp.waypoint();ok=bool(wp);if(ok)dest=wp.value;}
 
-
-                    constexpr native::Hash kIsWaypointActive = 0x3954A11BDFD4E440ULL;
-                    constexpr native::Hash kGetWaypointCoords = 0x3C0878C4D64CF2F8ULL;
-                    const auto active = inv.invoke<bool>(kIsWaypointActive);
-                    const auto destination = active && active.value
-                        ? inv.invoke<native::Vec3>(kGetWaypointCoords)
-                        : native::Result<native::Vec3>{native::Error::backend_fault, {}};
-                    const bool destination_valid = destination && native::valid_coords(destination.value) &&
-                        std::abs(destination.value.x) <= 20000.f && std::abs(destination.value.y) <= 20000.f &&
-                        std::abs(destination.value.z) <= 3000.f;
-                    const bool teleported = destination_valid && native::execute_action(
-                        inv, ped, {ActionKind::Teleport, false, destination.value.x, destination.value.y,
-                                   destination.value.z}, s);
-                    if (teleported) {
-                        undo_origin = {s.x, s.y, s.z, 0};
-                        undo_available.store(true);
-                        ++completed;
-                        action_status.store("Waypoint teleport sent; check position");
-                    } else {
-                        ++failed;
-                        action_status.store(!active || !active.value ? "No active waypoint set" :
-                                            !destination ? "Waypoint coordinate lookup failed" :
-                                            "Waypoint destination rejected");
-                    }
+                    std::lock_guard drive_lock(auto_drive_mutex);
+                    const auto driving=auto_drive_controller.status();
+                    if(mover.vehicle&&(driving.active||driving.pending))ok=false;
+                    if(ok){auto from=tp.position(mover.entity);ok=from&&teleport_controller.begin(tp,mover.entity,from.value,dest,
+                        ground?vi_teleport::Mode::Ground:vi_teleport::Mode::Exact,k==ActionKind::UndoTeleport,now,mover.vehicle);}
+                    if(ok){active_teleport_mover=mover;teleport_busy.store(true);action_status.store(mover.vehicle?"Vehicle teleport loading destination collision":"Teleport loading destination collision");}
+                    else {++failed;action_status.store("Teleport rejected: mover changed, stop Auto Drive, check waypoint or native availability");}
                 } else if (valid && (job.action.kind == ActionKind::HoldWeather || job.action.kind == ActionKind::HoldSpeed)) {
                     const bool weather = job.action.kind == ActionKind::HoldWeather;
                     auto& flag = weather ? hold_weather_requested : hold_speed_requested;
@@ -2027,10 +2678,6 @@ void sample(native::Context* ctx) noexcept {
                         action_status.store("wanted clear failed");
                     }
                 } else if (valid && native::execute_action(inv, ped, job.action, s, &accuracy_override)) {
-                    if (job.action.kind == ActionKind::Teleport) {
-                        undo_origin = {s.x,s.y,s.z,0};
-                        undo_available.store(native::valid_action({ActionKind::Teleport,false,s.x,s.y,s.z}));
-                    }
                     if (job.action.kind == ActionKind::ResetWeather || job.action.kind == ActionKind::SetWeather) hold_weather_requested.store(false);
                     if (job.action.kind == ActionKind::TimeScale) hold_speed_requested.store(false);
                     if (job.action.kind == ActionKind::God)
@@ -2040,9 +2687,11 @@ void sample(native::Context* ctx) noexcept {
                     if (job.action.kind == ActionKind::PerfectAccuracy)
                         accuracy_requested.store(job.action.on && accuracy_override.active);
                     ++completed;
-                    action_status.store("native returned; check readback");
+                    const auto verified=native::verify_player_apply(inv,ped,job.action,s);
+                    action_status.store(verified==feedback::Verification::Match?feedback::player_success(job.action.kind):
+                        verified==feedback::Verification::Mismatch?"Action dispatched; readback mismatch":feedback::vi_dispatched(job.action.kind));
                     if (bridge_log)
-                        bridge_log("Player action completed (native returned)");
+                        bridge_log(action_status.load());
                 } else {
                     ++failed;
                     action_status.store("action rejected or faulted");
@@ -2090,10 +2739,30 @@ void sample(native::Context* ctx) noexcept {
             weapon_status.store("live weapon catalogue scan did not complete");
         }
     }
-    if (writes.load() && s.health > 0)
-        process_weapon_grants(ped, s.health);
+    {
+        std::lock_guard lock(bank_mutex);
+        const auto prev=bank_controller.status(bank_engine.capabilities(),s.ped_low,s.ped_high,now,bank_story_player(s)).completion;
+        bank_controller.tick(bank_engine,s.ped_low,s.ped_high,now,bank_story_player(s));
+        const auto b=bank_controller.status(bank_engine.capabilities(),s.ped_low,s.ped_high,now,bank_story_player(s));
+        bank_pending.store(b.busy);
+        if(b.completion!=prev&&bridge_log){
+            char msg[256]{};
+            std::snprintf(msg,sizeof(msg),"Banking %s: %lld -> %lld (accepted %lld) | %s",
+                b.account==vi::banking::Account::Wallet?"wallet":"BuckMe",
+                static_cast<long long>(b.before),static_cast<long long>(b.after),
+                static_cast<long long>(b.accepted),b.message);bridge_log(msg);
+        }
+    }
+    process_item_grant(ped,s.health,now);
+    process_weapon_grants(ped, s.health);
+    {std::lock_guard lock(black_hole_mutex);
+        s.writes_enabled=writes.load()&&s.extras_valid&&s.health>0;
+        native::Invoker bh_inv(black_hole_backend,nullptr,4);
+        black_hole_controller.tick(bh_inv,s,black_hole_ready.load(),[](uint64_t addr,void* out,size_t n){return read(static_cast<std::uintptr_t>(addr),out,n);});
+    }
+    wardrobe_tick(s,now);
     publish(s);
-    status.store(writes.load() ? "player actions ready; offline only" : "read-only samples available");
+    status.store(writes.load() ? "Player ready" : "Player ready (read-only)");
     if (samples == 1 && bridge_log) {
         char msg[300]{};
         std::snprintf(msg, sizeof(msg),
@@ -2124,6 +2793,23 @@ bool install_native_probe(const Image& im, const native::Discovery& d, DWORD tim
         const bool weapons_ok = validate_weapon_backend(im, timestamp);
         log(weapons_ok ? "Async weapon inventory task path matched GTA VI 1.0.2.1"
                        : "Live weapon grants unavailable: async inventory task path could not be validated");
+        {
+            std::lock_guard lock(bank_mutex);
+            bank_controller={};bank_pending.store(false);
+            const auto caps=bank_engine.initialise(im.base,im.size,timestamp);
+            log(caps.read?"Banking balance getter contracts matched":"Banking unavailable: balance getter/build validation failed");
+            log(caps.wallet?"Wallet payment contract matched":"Wallet credit unavailable");
+            log(caps.bank?"BuckMe deposit contracts matched":"BuckMe credit unavailable");
+        }
+        bool items_ok=item_engine.initialise(im.base,im.size,timestamp);
+        for(size_t j=0;j<vi::inventory::count_hashes.size();++j){
+            const auto r=d.find(vi::inventory::count_hashes[j]);
+            item_count_handlers[j]=r&&*r<im.size?reinterpret_cast<Handler>(im.base+*r):nullptr;
+            if(!item_count_handlers[j])items_ok=false;
+        }
+        item_readback={};item_preflight_id=-1;item_tx_ready.store(items_ok);
+        item_grant_status.store(items_ok?"Select a consumable":"Inventory transaction or count getters unavailable on this build");
+        log(items_ok?"Consumable slot transaction, inventory registry and count getters matched":"Consumable grant unavailable: inventory lookup, slot transaction or count validation failed");
     }
     for (std::size_t i = 0; i <= 8; ++i) {
         auto a = native::anchors[i];
@@ -2158,6 +2844,40 @@ bool install_native_probe(const Image& im, const native::Discovery& d, DWORD tim
                 all = false;
         }
         writes.store(all);
+        unsigned tm=0;
+        for(size_t i=0;i<teleport_handlers.size();++i){const auto a=vi_teleport::required[i];auto r=d.find(a.hash);
+            const bool ok=all&&r&&*r==a.rva&&*r<im.size;
+            teleport_handlers[i]=ok?reinterpret_cast<Handler>(im.base+*r):nullptr;if(ok)tm|=1u<<i;}
+        teleport_mask.store(tm);
+        log((tm&tp_exact)==tp_exact?"Teleport exact coordinate contracts matched":"Teleport exact coordinate contracts incomplete");
+        log((tm&tp_waypoint)==tp_waypoint?"Teleport ground and waypoint contracts matched":"Teleport ground or waypoint contracts incomplete");
+        {
+            std::lock_guard lock(wardrobe_mutex);
+            const auto r=d.find(vi::wardrobe::wear_hash);
+            const bool ok=all&&r&&*r==vi::wardrobe::wear_rva&&*r<im.size&&wardrobe_engine.initialise(im.base,im.size);
+            wardrobe_wear_handler=ok?reinterpret_cast<Handler>(im.base+*r):nullptr;
+            log(ok?"GTA VI live wardrobe contracts matched; gameplay verification pending":"GTA VI live wardrobe unavailable: build or signature mismatch");
+        }
+        bool bh_ok=all;
+        for(size_t j=0;j<vi_black_hole::required.size();++j){
+            const auto h=vi_black_hole::required[j];const auto r=d.find(h);
+            const bool damage_anchor_matches=r&&
+                (h!=vi_black_hole::h::set_health||*r==native::player_anchors[1].rva)&&
+                (h!=vi_black_hole::h::set_engine||*r==native::vehicle_extra_anchors[2].rva);
+            const bool available=r&&*r<im.size&&damage_anchor_matches;
+            const bool optional=h==vi_black_hole::h::meteor||h==vi_black_hole::h::explode||
+                h==vi_black_hole::h::entity_model||h==vi_black_hole::h::set_health||h==vi_black_hole::h::set_engine||h==vi_black_hole::h::attached_to||h==vi_black_hole::h::project||h==vi_black_hole::h::last_vehicle||h==vi_black_hole::h::vehicle_blip||h==vi_black_hole::h::ragdoll_state||h==vi_black_hole::h::impulse||h==vi_black_hole::h::quake_airborne||h==vi_black_hole::h::quake_shake;
+            if(!available&&!optional)bh_ok=false;
+            black_hole_handlers[j]=available?reinterpret_cast<Handler>(im.base+*r):nullptr;
+        }
+        black_hole_ready.store(bh_ok);
+
+        for(std::size_t j=0;j<vi_custom_underglow::hashes.size();++j){const auto r=d.find(vi_custom_underglow::hashes[j]);
+            custom_underglow_handlers[j]=all&&r&&*r<im.size?reinterpret_cast<Handler>(im.base+*r):nullptr;}
+        custom_underglow_ready.store(custom_underglow_handlers[0]&&custom_underglow_handlers[1]);
+        custom_dimensions_ready.store(custom_underglow_handlers[2]!=nullptr);
+        log(custom_underglow_ready.load()?"Custom underglow: dynamic light and transform contracts discovered":"Custom underglow: native contracts incomplete");
+        log(bh_ok?"GTA VI black hole native contracts discovered; runtime validation pending":"GTA VI black hole native contracts incomplete");
         if (!all)
             log("Player actions refused: additional anchors incomplete; read-only fallback");
         std::uint32_t mask = 0;
@@ -2316,14 +3036,14 @@ bool install_native_probe(const Image& im, const native::Discovery& d, DWORD tim
         for (std::size_t i = 0; i < vehicle_optional_action_handlers.size(); ++i) {
             const auto a = native::vehicle_optional_action_anchors[i];
             const auto f = d.find(a.hash);
-            const bool ok = a.rva > 0 && a.rva < im.size && f && *f == a.rva;
+            const bool ok = f && *f > 0 && *f < im.size && (a.rva ? *f==a.rva : i>=native::VDriveToCoord);
             if (ok) {
-                vehicle_optional_action_handlers[i] = reinterpret_cast<Handler>(im.base + a.rva);
+                vehicle_optional_action_handlers[i] = reinterpret_cast<Handler>(im.base + *f);
                 optional_action_mask |= 1u << i;
             }
             char msg[180]{};
             std::snprintf(msg, sizeof(msg), "Optional vehicle action native: %s %s", a.name,
-                          ok ? "RVA and signature match" : "unavailable");
+                          ok ? (a.rva ? "RVA and signature match" : "unique optional native match") : "unavailable");
             log(msg);
         }
         if ((optional_action_mask & native::vehicle_flip_ready_mask) != native::vehicle_flip_ready_mask)
@@ -2335,7 +3055,15 @@ bool install_native_probe(const Image& im, const native::Discovery& d, DWORD tim
         lock_ready.store(lock_ok);
         log(ownership_ok ? "Vehicle ownership flag anchors matched" : "Vehicle ownership flags unavailable");
         vehicle_ready.store(mod_ok);
-        spawn_ready.store(mod_ok && spawn_ok && vehicle_spawn.configure(im.base, im.size));
+        spawn_ready.store(mod_ok && spawn_ok && entity_spawn.configure(im.base, im.size));
+        bool ped_ok=spawn_ready.load()&&player;
+        for(std::size_t i=0;i<ped_spawn_handlers.size();++i){
+            const auto r=d.find(native::ped_spawn::required[i].hash);
+            if(!r||*r>=im.size)ped_ok=false;
+            else ped_spawn_handlers[i]=reinterpret_cast<Handler>(im.base+*r);
+        }
+        ped_spawn_ready.store(ped_ok);ped_spawn_status.store(ped_ok?"Ped spawner ready":"Ped spawner unavailable: native/helper validation failed");
+        log(ped_spawn_status.load());
         vehicle_status.store(mod_ok ? "Vehicle controls ready"
                                     : "vehicle anchors incomplete; player-only fallback");
         log(mod_ok ? "Vehicle modifier anchors matched" : "Vehicle modifier disabled: anchor mismatch");
@@ -2492,12 +3220,31 @@ GamePort& vi_game_bridge() noexcept {
     return bridge;
 }
 void stop_vi_game_bridge() noexcept {
+#ifdef AURORA_INDEPENDENT_DLL
+    {std::lock_guard lock(bank_mutex);bank_controller.cancel();bank_engine.disable();bank_pending.store(false);}
+#endif
+    item_tx_ready.store(false);
+    if(item_grant_pending.exchange(false))item_grant_status.store("Item request stopped; check inventory before retrying");
+    {std::lock_guard lock(wardrobe_mutex);wardrobe_controller.cancel();wardrobe_engine.disable();wardrobe_wear_handler=nullptr;}
+    {
+        std::lock_guard lock(auto_drive_mutex);
+#ifdef AURORA_INDEPENDENT_DLL
+        if (auto_drive_controller.status().active && bridge_log)
+            bridge_log("Auto Drive active during shutdown; take manual control before unloading");
+#endif
+        auto_drive_controller.suspend();
+    }
+    black_hole_ready.store(false);
+    {std::lock_guard lock(black_hole_mutex);black_hole_controller.reset();}
+    custom_underglow_ready.store(false);custom_dimensions_ready.store(false);custom_neon_armed.store(false);
+    {std::lock_guard lock(custom_underglow_mutex);custom_neon_carry={};custom_underglow_controller.stop();publish_custom_underglow();}
     auto_repair_requested.store(false);
     auto_heal_requested.store(false);
     auto_protect_requested.store(false);
     hold_weather_requested.store(false);
     hold_speed_requested.store(false);
     undo_available.store(false);
+    if(teleport_busy.load())action_status.store("Teleport active during shutdown; resume game and check character/vehicle freeze");
     accuracy_requested.store(false);
     accuracy_override.forget();
     if (spawn_busy.load())

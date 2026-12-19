@@ -2,7 +2,7 @@
 #include <string_view>
 
 namespace aurora {
-enum class GameTarget { Unknown, GtaVLegacy, GtaVEnhanced, GtaVI };
+enum class GameTarget { Unknown, GtaVLegacy, GtaVEnhanced, GtaVI, Rdr2 };
 enum class BackendKind { None, Preview, Native };
 struct GameIdentity {
     GameTarget target = GameTarget::Unknown;
@@ -14,6 +14,7 @@ constexpr const char* game_title(GameTarget target) noexcept {
     switch (target) {
     case GameTarget::GtaVLegacy: case GameTarget::GtaVEnhanced: return "gta_v";
     case GameTarget::GtaVI: return "gta_vi";
+    case GameTarget::Rdr2: return "rdr2";
     default: return "unknown";
     }
 }
@@ -22,6 +23,7 @@ constexpr const char* game_edition(GameTarget target) noexcept {
     case GameTarget::GtaVLegacy: return "legacy";
     case GameTarget::GtaVEnhanced: return "enhanced";
     case GameTarget::GtaVI: return "development";
+    case GameTarget::Rdr2: return "pc";
     default: return "unknown";
     }
 }
@@ -30,6 +32,7 @@ constexpr const char* game_display_name(GameTarget target) noexcept {
     case GameTarget::GtaVLegacy: return "GTA V Legacy";
     case GameTarget::GtaVEnhanced: return "GTA V Enhanced";
     case GameTarget::GtaVI: return "GTA VI";
+    case GameTarget::Rdr2: return "Red Dead Redemption 2";
     default: return "Standalone / unknown";
     }
 }

@@ -60,6 +60,11 @@ inline Setting read(const std::filesystem::path& path, bool renderer) {
     }
     return {safe, Source::Invalid};
 }
+
+
+inline constexpr bool rdr2_native_opt_in(const Setting& s) noexcept {
+    return s.source == Source::Override && s.value == "native-player";
+}
 inline const char* source_name(Source source) noexcept {
     switch (source) {
     case Source::Default:

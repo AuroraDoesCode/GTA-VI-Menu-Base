@@ -1,9 +1,13 @@
 #include "scripting/runtime.hpp"
+#include "ui/fontawesome_icons.hpp"
+#include "games/common/gta_v_vehicle_features.hpp"
 #include "scripting/script_storage.hpp"
 #include "scripting/script_menu.hpp"
+#include "scripting/script_utility.hpp"
 #include "scripting/script_reference.hpp"
 #include "games/gta_vi/natives/native_dictionary_lua.hpp"
 #include "scripting/native_views.hpp"
+#include "scripting/player_requests.hpp"
 #include <charconv>
 #include <limits>
 #include "games/gta_vi/natives/vehicle_actions.hpp"
@@ -296,6 +300,22 @@ struct Scripts::Instance {
             luaL_error(s, "UI widget limit reached");
         return *i.port;
     }
+    static int icon(lua_State* s) {
+        std::size_t n = 0;
+        const char* name = luaL_checklstring(s, 1, &n);
+        const auto* entry = icons::find(std::string_view(name,n));
+        if (entry) lua_pushstring(s, entry->glyph); else lua_pushnil(s);
+        return 1;
+    }
+    static int icon_names(lua_State* s) {
+        lua_createtable(s, static_cast<int>(icons::solid.size()), 0);
+        lua_Integer index = 1;
+        for (const auto& entry : icons::solid) {
+            lua_pushlstring(s, entry.name.data(), entry.name.size());
+            lua_rawseti(s, -2, index++);
+        }
+        return 1;
+    }
     static int text(lua_State* s) {
         const char* t = luaL_checkstring(s, 1);
         ui(s).text(t);
@@ -505,6 +525,12 @@ struct Scripts::Instance {
         number("heading", v.heading);
         integer("health", v.health);
         integer("model", v.model);
+        if (v.vi_model_key) {
+            char model_key[19]{};
+            std::snprintf(model_key, sizeof(model_key), "0x%016llX", static_cast<unsigned long long>(v.vi_model_key));
+            lua_pushstring(l, model_key);
+            lua_setfield(l, -2, "model_key");
+        }
         integer("frame", v.frame);
         integer("timer_ms", v.timer_ms);
         lua_pushboolean(l, v.in_vehicle);
@@ -538,6 +564,31 @@ struct Scripts::Instance {
         lua_pushboolean(l, v.auto_heal);
         lua_setfield(l, -2, "auto_heal");
         lua_pushboolean(l, v.undo_teleport); lua_setfield(l,-2,"undo_teleport");
+        lua_pushboolean(l,v.teleport_exact_available); lua_setfield(l,-2,"teleport_exact_available");
+        lua_pushboolean(l,v.teleport_ground_available); lua_setfield(l,-2,"teleport_ground_available");
+        lua_pushboolean(l,v.teleport_waypoint_available); lua_setfield(l,-2,"teleport_waypoint_available");
+        lua_pushboolean(l,v.teleport_busy); lua_setfield(l,-2,"teleport_busy");
+        lua_pushboolean(l,v.teleport_vehicle_available); lua_setfield(l,-2,"teleport_vehicle_available");
+        lua_pushboolean(l,v.teleport_vehicle_ground_available); lua_setfield(l,-2,"teleport_vehicle_ground_available");
+        if(v.armour>=0)integer("armour",v.armour);
+        if(v.max_armour>=0)integer("max_armour",v.max_armour);
+        if(v.stamina_percent>=0)number("stamina_percent",v.stamina_percent);
+        if(v.story_cash_cents>=0)integer("story_cash_cents",v.story_cash_cents);
+        if(v.story_cash_dollars>=0)integer("story_cash_dollars",v.story_cash_dollars);
+        if(v.ped_camera>=0)integer("ped_camera",v.ped_camera);
+        if(v.vehicle_camera>=0)integer("vehicle_camera",v.vehicle_camera);
+        if(v.eye_colour>=0)integer("eye_colour",v.eye_colour);
+        if(v.current_weapon)integer("current_weapon",v.current_weapon);
+        if(v.current_ammo>=0)integer("current_ammo",v.current_ammo);
+        if(v.hair_tint_count>0)integer("hair_tint_count",v.hair_tint_count);
+        auto ranks=[&](const char* name,const std::array<int,3>& values){
+            if(std::all_of(values.begin(),values.end(),[](int n){return n<0;}))return;
+            lua_createtable(l,3,0);
+            for(int j=0;j<3;++j){lua_pushinteger(l,values[j]);lua_rawseti(l,-2,j+1);}lua_setfield(l,-2,name);
+        };
+        ranks("attribute_cores",v.attribute_cores);ranks("base_attribute_ranks",v.base_attribute_ranks);ranks("max_attribute_ranks",v.max_attribute_ranks);
+        lua_pushboolean(l,v.player_stream_busy);lua_setfield(l,-2,"player_stream_busy");
+        lua_pushstring(l,v.player_stream_status);lua_setfield(l,-2,"player_stream_status");
         integer("weapon_catalog_count", v.weapon_catalog_count);
         integer("weapon_queue_remaining", v.weapon_queue_remaining);
         integer("weapon_granted", static_cast<lua_Integer>(v.weapon_granted));
@@ -564,6 +615,128 @@ struct Scripts::Instance {
             lua_pushboolean(l, 0); return 1;
         }
         return submit(l, {kind, false, static_cast<float>(n)});
+    }
+
+    static int refused(lua_State* l){lua_pushboolean(l,0);return 1;}
+    static int submit_player_extension(lua_State* l,const PlayerAction& a){
+        auto* g=self(l).owner.game_;
+        lua_pushboolean(l,g&&script_player::supported(g->identity().target,g->snapshot(),a)&&g->request_player_action(a));return 1;
+    }
+    template<ActionKind K> static int extension_empty(lua_State* l){return submit_player_extension(l,{K});}
+    template<ActionKind K,int Min,int Max> static int extension_int(lua_State* l){
+        const auto v=luaL_checkinteger(l,1);if(v<Min||v>Max)return refused(l);
+        return submit_player_extension(l,{K,false,float(v)});
+    }
+    template<ActionKind K> static int extension_movement(lua_State* l){
+        const auto v=luaL_checknumber(l,1);if(!std::isfinite(v)||v<1||v>1.49)return refused(l);
+        return submit_player_extension(l,{K,false,float(v)});
+    }
+    static int extension_model(lua_State* l){
+        auto hash=luaL_checkinteger(l,1);if(hash<=0||static_cast<uint64_t>(hash)>0xffffffffULL)return refused(l);
+        PlayerAction a{ActionKind::ChangeModel};a.target_hash=static_cast<uint32_t>(hash);return submit_player_extension(l,a);
+    }
+    static int extension_clothing(lua_State* l){
+        auto slot=luaL_checkinteger(l,1),draw=luaL_checkinteger(l,2),tex=luaL_checkinteger(l,3);
+        if(slot<0||slot>11||draw<0||draw>4095||tex<0||tex>4095)return refused(l);
+        return submit_player_extension(l,{ActionKind::SetClothingComponent,false,float(slot),float(draw),float(tex)});
+    }
+    static int extension_clothing_read(lua_State* l){
+        auto i=luaL_checkinteger(l,1);auto s=game_state(l);
+        if(i<0||i>11||!s.player_valid||!s.clothing_write||s.clothing[size_t(i)].count<=0){lua_pushnil(l);return 1;}
+        auto c=s.clothing[size_t(i)];lua_createtable(l,0,4);
+        lua_pushinteger(l,c.drawable);lua_setfield(l,-2,"drawable");lua_pushinteger(l,c.texture);lua_setfield(l,-2,"texture");
+        lua_pushinteger(l,c.palette);lua_setfield(l,-2,"palette");lua_pushinteger(l,c.count);lua_setfield(l,-2,"count");return 1;
+    }
+    static int extension_outfit_read(lua_State* l){
+        auto s=game_state(l);if(!s.player_valid||!s.outfit_available||s.captured_outfit.model!=s.model){lua_pushnil(l);return 1;}
+        auto record=script_player::encode_outfit(s.captured_outfit);
+        if(record.empty())lua_pushnil(l);else lua_pushlstring(l,record.data(),record.size());return 1;
+    }
+    static int extension_outfit_apply(lua_State* l){
+        size_t len=0;auto* data=luaL_checklstring(l,1,&len);auto outfit=script_player::decode_outfit({data,len});
+        if(!outfit)return refused(l);PlayerAction a{ActionKind::ApplyOutfit};a.outfit=*outfit;
+        if(!lua_isnoneornil(l,2)){if(!lua_isboolean(l,2))return refused(l);a.outfit.include_hair=lua_toboolean(l,2)!=0;}
+        return submit_player_extension(l,a);
+    }
+    static int extension_hair(lua_State* l){
+        auto primary=luaL_checkinteger(l,1),highlight=luaL_checkinteger(l,2);
+        if(primary<0||primary>255||highlight<0||highlight>255)return refused(l);
+        return submit_player_extension(l,{ActionKind::SetHairTint,false,float(primary),float(highlight)});
+    }
+    static int extension_overlay(lua_State* l){
+        auto slot=luaL_checkinteger(l,1),index=luaL_checkinteger(l,2);auto opacity=luaL_checknumber(l,3);
+        if(slot<0||slot>12||index<0||index>255||!std::isfinite(opacity)||opacity<0||opacity>1)return refused(l);
+        return submit_player_extension(l,{ActionKind::SetHeadOverlay,false,float(slot),float(index),float(opacity)});
+    }
+    static int extension_heritage(lua_State* l){
+        PlayerAction a{ActionKind::SetHeritage};int* ids[]={&a.heritage.shape_first,&a.heritage.shape_second,&a.heritage.skin_first,&a.heritage.skin_second};
+        for(int i=0;i<4;++i){auto v=luaL_checkinteger(l,i+1);if(v<0||v>45)return refused(l);*ids[i]=int(v);}
+        auto shape=luaL_checknumber(l,5),skin=luaL_checknumber(l,6);if(!std::isfinite(shape)||!std::isfinite(skin)||shape<0||shape>1||skin<0||skin>1)return refused(l);
+        a.heritage.shape_mix=float(shape);a.heritage.skin_mix=float(skin);return submit_player_extension(l,a);
+    }
+    static int extension_overlay_tint(lua_State* l){
+        auto slot=luaL_checkinteger(l,1),primary=luaL_checkinteger(l,2),secondary=luaL_optinteger(l,3,primary);
+        if(slot<0||slot>12||primary<0||primary>255||secondary<0||secondary>255)return refused(l);
+        return submit_player_extension(l,{ActionKind::SetOverlayTint,false,float(slot),float(primary),float(secondary)});
+    }
+    static int extension_tattoo_catalog(lua_State* l){
+        auto* g=self(l).owner.game_;lua_newtable(l);if(!g||!is_gta_v(g->identity().target))return 1;
+        auto s=game_state(l);if(!s.player_valid)return 1;
+        int j=1;for(unsigned i=0;i<v_player::tattoos.size();++i){const auto& t=v_player::tattoos[i];auto overlay=v_player::tattoo_overlay(t,s.model);if(overlay.empty())continue;
+            lua_createtable(l,0,5);auto str=[&](const char* key,std::string_view v){lua_pushlstring(l,v.data(),v.size());lua_setfield(l,-2,key);};
+            lua_pushinteger(l,i+1);lua_setfield(l,-2,"id");str("name",t.name);str("collection",t.collection);str("overlay",overlay);lua_pushinteger(l,t.zone);lua_setfield(l,-2,"zone");lua_rawseti(l,-2,j++);
+        }return 1;
+    }
+    static int extension_tattoo(lua_State* l){auto i=luaL_checkinteger(l,1);if(i<1||i>static_cast<lua_Integer>(v_player::tattoos.size()))return refused(l);return submit_player_extension(l,{ActionKind::ApplyTattoo,false,float(i-1)});}
+    static int extension_clear_tattoos(lua_State* l){if(!lua_isboolean(l,1)||!lua_toboolean(l,1))return refused(l);return submit_player_extension(l,{ActionKind::ClearTattoos});}
+    static int extension_face(lua_State* l){
+        auto slot=luaL_checkinteger(l,1);auto amount=luaL_checknumber(l,2);
+        if(slot<0||slot>19||!std::isfinite(amount)||amount< -1||amount>1)return refused(l);
+        return submit_player_extension(l,{ActionKind::SetFaceFeature,false,float(slot),float(amount)});
+    }
+    template<bool Cents> static int extension_cash(lua_State* l){
+        auto amount=luaL_checkinteger(l,1);auto* g=self(l).owner.game_;
+        if(!g||amount<0||amount>2000000000LL||(Cents?g->identity().target!=GameTarget::Rdr2:!is_gta_v(g->identity().target)))return refused(l);
+        PlayerAction a{ActionKind::SetStoryCash};a.amount=int(amount);return submit_player_extension(l,a);
+    }
+    static int extension_rank(lua_State* l){
+        auto slot=luaL_checkinteger(l,1),rank=luaL_checkinteger(l,2);
+        if(slot<0||slot>2||rank<1||rank>std::numeric_limits<int>::max())return refused(l);
+        PlayerAction a{ActionKind::SetAttributeRank,false,float(slot)};a.amount=int(rank);return submit_player_extension(l,a);
+    }
+    static int extension_ammo(lua_State* l){
+        auto hash=luaL_checkinteger(l,1),amount=luaL_checkinteger(l,2);
+        if(hash<=0||static_cast<uint64_t>(hash)>0xffffffffULL||amount<0||amount>9999)return refused(l);
+        PlayerAction a{ActionKind::SetCurrentAmmo,false,float(amount)};a.target_hash=uint32_t(hash);return submit_player_extension(l,a);
+    }
+    static int extension_activity_list(lua_State* l){
+        using namespace v_player::activities;
+        auto* g=self(l).owner.game_;if(!g||!is_gta_v(g->identity().target)){lua_createtable(l,0,0);return 1;}
+        lua_createtable(l,int(activities.size()),0);
+        for(size_t j=0;j<activities.size();++j){const auto& a=activities[j];lua_createtable(l,0,8);
+            auto str=[&](const char* field,std::string_view text){lua_pushlstring(l,text.data()?text.data():"",text.size());lua_setfield(l,-2,field);};
+            lua_pushinteger(l,j+1);lua_setfield(l,-2,"id");str("name",a.name);str("identifier",a.identifier);str("clip",a.clip);str("category",a.category);
+            str("kind",a.kind==ActivityKind::Clip?"clip":a.kind==ActivityKind::Walk?"walk":"scenario");
+            lua_pushinteger(l,a.duration_ms);lua_setfield(l,-2,"duration_ms");lua_pushinteger(l,a.flags);lua_setfield(l,-2,"flags");
+            if(a.kind==ActivityKind::Scenario){lua_pushinteger(l,v_player::scenario_hash(a.identifier));lua_setfield(l,-2,"hash");}
+            lua_rawseti(l,-2,j+1);
+        }return 1;
+    }
+    static int extension_clip(lua_State* l){
+        const auto index=luaL_checkinteger(l,1);if(index<1||index>lua_Integer(v_player::activities::activities.size()))return refused(l);
+        PlayerAction a{ActionKind::PlayClip,false,float(index-1)};
+        if(!lua_isnoneornil(l,2)){
+            auto ms=luaL_checkinteger(l,2);auto rate=luaL_optnumber(l,3,1);bool loop=true;
+            if(!lua_isnoneornil(l,4)){if(!lua_isboolean(l,4))return refused(l);loop=lua_toboolean(l,4)!=0;}
+            if(ms!= -1&&(ms<100||ms>600000))return refused(l);
+            if(!std::isfinite(rate)||rate<.1||rate>1)return refused(l);
+            a.playback={true,int(ms),float(rate),loop};
+        }else if(!lua_isnoneornil(l,3)||!lua_isnoneornil(l,4))return refused(l);
+        return submit_player_extension(l,a);
+    }
+    static int extension_walk(lua_State* l){
+        auto index=luaL_checkinteger(l,1);if(index<1||index>lua_Integer(v_player::activities::activities.size()))return refused(l);
+        return submit_player_extension(l,{ActionKind::ApplyWalkingStyle,false,float(index-1)});
     }
     static int game_set_clock(lua_State* l) {
         const auto h = luaL_checkinteger(l, 1), m = luaL_checkinteger(l, 2);
@@ -673,6 +846,12 @@ struct Scripts::Instance {
         return submit(l, {ActionKind::Teleport, false, static_cast<float>(x), static_cast<float>(y),
                           static_cast<float>(z)});
     }
+    static int game_teleport_ground(lua_State* l) {
+        double x=luaL_checknumber(l,1), y=luaL_checknumber(l,2), z=luaL_optnumber(l,3,0.0);
+        if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)||std::abs(x)>20000||std::abs(y)>20000||std::abs(z)>3000){lua_pushboolean(l,0);return 1;}
+        return submit(l,{ActionKind::TeleportGround,false,static_cast<float>(x),static_cast<float>(y),static_cast<float>(z)});
+    }
+    static int game_teleport_waypoint(lua_State* l) {return submit(l,{ActionKind::TeleportWaypoint});}
     static int vehicle_submit(lua_State* l, VehicleAction a) {
         auto* g = self(l).owner.game_;
         lua_pushboolean(l, g && native::valid_vehicle_action(a) && g->request_vehicle_action(a));
@@ -740,6 +919,28 @@ struct Scripts::Instance {
         return vehicle_submit(
             l, {VehicleKind::Spawn, warp, 0, native::parse_model(std::string_view(key, len)), ground});
     }
+    template<VehicleKind Kind> static int spawn_local_model(lua_State* l) {
+        size_t len=0;const auto* key=luaL_checklstring(l,1,&len);
+        auto* g=self(l).owner.game_;VehicleAction a{Kind};
+        if(len==0||len>64||!g||!is_gta_v(g->identity().target)){lua_pushboolean(l,0);return 1;}
+        std::string_view text(key,len);
+        if(text.starts_with("0x")||text.starts_with("0X")){
+            uint32_t value=0;auto result=std::from_chars(text.data()+2,text.data()+text.size(),value,16);
+            if(result.ec!=std::errc{}||result.ptr!=text.data()+text.size()){lua_pushboolean(l,0);return 1;}a.model=value;
+        }else{
+            for(unsigned char c:text)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_')){lua_pushboolean(l,0);return 1;}
+            a.model=v_vehicle::model_hash(text);
+        }
+        if constexpr(Kind==VehicleKind::SpawnObject){
+            if(!lua_isnoneornil(l,2)){a.placement=SpawnPlacement::SceneObject;for(int i=0;i<3;++i){const auto v=luaL_checknumber(l,2+i);if(!std::isfinite(v)||std::abs(v)>20000){lua_pushboolean(l,0);return 1;}a.position[i]=float(v);}}
+        }
+        lua_pushboolean(l,v_vehicle::spawn_valid(a,g->snapshot())&&g->request_vehicle_action(a));return 1;
+    }
+    static int scenario_play(lua_State* l){
+        const auto hash=luaL_checkinteger(l,1);auto* g=self(l).owner.game_;
+        lua_pushboolean(l,g&&hash>0&&static_cast<uint64_t>(hash)<=0xffffffffULL&&g->snapshot().scenario_playback_available&&g->request_animation_action({AnimationActionKind::PlayScenario,static_cast<uint32_t>(hash)}));return 1;
+    }
+    static int scenario_stop(lua_State* l){auto* g=self(l).owner.game_;lua_pushboolean(l,g&&g->snapshot().animation_stop_available&&g->request_animation_action({AnimationActionKind::Stop,0}));return 1;}
     static int game_vehicle_auto_protection(lua_State* l) { return vehicle_submit(l,{VehicleKind::AutoProtection,checked_bool(l)}); }
     static int game_vehicle_lock(lua_State* l) { return vehicle_submit(l, {VehicleKind::DoorLock, checked_bool(l)}); }
     static int game_vehicle_repair(lua_State* l) {
@@ -950,6 +1151,14 @@ struct Scripts::Instance {
         flag("vehicle_tyres", v.vehicle_tyres_available);
         flag("vehicle_cruise", v.vehicle_cruise_available);
         flag("vehicle_cruise_active", v.vehicle_cruise_active);
+        flag("armour",v.armour_write);flag("stamina",v.stamina_write);flag("cores",v.core_write);flag("wanted_level",v.wanted_write);
+        flag("run_multiplier",v.run_multiplier_write);flag("swim_multiplier",v.swim_multiplier_write);
+        flag("clothing",v.clothing_write);flag("outfit",v.outfit_available);flag("model_change",v.model_change_available);
+        flag("animation_clip",v.clip_available);flag("walking_style",v.walk_available);flag("player_stream_busy",v.player_stream_busy);
+        flag("hair_tint",v.hair_tint_available);flag("head_overlay",v.head_overlay_available);flag("face_feature",v.face_feature_available);flag("eye_colour",v.eye_colour_available);
+        flag("heritage",v.heritage_available);flag("overlay_tint",v.overlay_tint_available);flag("tattoos",v.tattoo_available);flag("clear_tattoos",v.tattoo_clear_available);
+        flag("story_cash",v.story_cash_write);flag("attribute_rank",v.attribute_rank_write);
+        flag("ped_camera",v.ped_camera_write);flag("vehicle_camera",v.vehicle_camera_write);flag("current_ammo",v.current_ammo_write);
         lua_pushinteger(s, static_cast<lua_Integer>(v.sample_age_ms)); lua_setfield(s, -2, "sample_age_ms");
         return 1;
     }
@@ -973,6 +1182,56 @@ struct Scripts::Instance {
             lua_setfield(s, -2, "value");
         }
         return 1;
+    }
+    static int plugins_available(lua_State* s) {
+        lua_pushboolean(s, self(s).owner.plugins_ != nullptr); return 1;
+    }
+    template<bool load> static int plugin_change(lua_State* s) {
+        size_t n = 0;
+        const char* name = luaL_checklstring(s, 1, &n);
+        auto* host = self(s).owner.plugins_;
+        if (!host || n == 0 || n > 64) {
+            lua_pushnil(s); lua_pushliteral(s, "Plugin service unavailable or invalid plugin ID"); return 2;
+        }
+        try {
+            std::string error;
+            bool ok = load ? host->load({name, n}, error) : host->unload({name, n}, error);
+            if (ok) { lua_pushboolean(s, true); return 1; }
+            lua_pushnil(s); lua_pushlstring(s, error.data(), error.size()); return 2;
+        } catch (const std::exception& e) { lua_pushnil(s); lua_pushstring(s, e.what()); return 2; }
+    }
+    static void push_plugin(lua_State* s, const PluginInfo& p) {
+        lua_createtable(s, 0, 4);
+        lua_pushlstring(s, p.name.data(), p.name.size()); lua_setfield(s, -2, "name");
+        lua_pushlstring(s, p.version.data(), p.version.size()); lua_setfield(s, -2, "version");
+        lua_pushlstring(s, p.description.data(), p.description.size()); lua_setfield(s, -2, "description");
+        lua_pushboolean(s, p.loaded); lua_setfield(s, -2, "loaded");
+    }
+    static int plugins_list(lua_State* s) {
+        auto* host = self(s).owner.plugins_;
+        try {
+            const auto items = host ? host->list() : std::vector<PluginInfo>{};
+            lua_createtable(s, static_cast<int>(items.size()), 0);
+            int i = 0;
+            for (const auto& p : items) { push_plugin(s, p); lua_rawseti(s, -2, ++i); }
+            return 1;
+        } catch (const std::exception& e) { lua_pushnil(s); lua_pushstring(s, e.what()); return 2; }
+    }
+    template<int kind> static int plugin_lookup(lua_State* s) {
+        size_t n = 0;
+        const char* name = luaL_checklstring(s, 1, &n);
+        auto* host = self(s).owner.plugins_;
+        try {
+            if (host && n <= 64) for (const auto& p : host->list()) {
+                if (p.name != std::string_view(name, n)) continue;
+                if constexpr (kind == 0) lua_pushboolean(s, p.loaded);
+                if constexpr (kind == 1) { if (p.version.empty()) lua_pushnil(s); else lua_pushlstring(s, p.version.data(), p.version.size()); }
+                if constexpr (kind == 2) push_plugin(s, p);
+                return 1;
+            }
+            if constexpr (kind == 0) lua_pushboolean(s, false); else lua_pushnil(s);
+            return 1;
+        } catch (const std::exception& e) { lua_pushnil(s); lua_pushstring(s, e.what()); return 2; }
     }
     void table(const char* name_, std::initializer_list<std::pair<const char*, lua_CFunction>> members) {
         lua_newtable(L);
@@ -998,6 +1257,9 @@ struct Scripts::Instance {
             lua_pushnil(s);
             lua_setglobal(s, name_);
         }
+        i.table("g_plugins", {{"available", plugins_available}, {"load", plugin_change<true>},
+            {"unload", plugin_change<false>}, {"is_loaded", plugin_lookup<0>},
+            {"list", plugins_list}, {"get_version", plugin_lookup<1>}, {"get_info", plugin_lookup<2>}});
         i.table("game", {{"status", game_status}, {"capabilities", capabilities},
                          {"title", game_title_binding}, {"edition", game_edition_binding},
                          {"backend", game_backend_binding}, {"build", game_build_binding},
@@ -1027,7 +1289,7 @@ struct Scripts::Instance {
                          {"set_visible", game_visible},
                          {"clear_wanted", game_clear_wanted},
                          {"set_never_wanted", game_never_wanted},
-                         {"teleport", game_teleport},
+                         {"teleport", game_teleport}, {"teleport_ground",game_teleport_ground}, {"teleport_waypoint",game_teleport_waypoint},
                          {"action_status", game_action_status},
                          {"vehicle", game_vehicle},
                          {"spawn_vehicle", game_spawn_vehicle},
@@ -1069,11 +1331,21 @@ struct Scripts::Instance {
         i.table("events", {{"on", on_event}});
         i.table("player", {{"get", game_player}, {"heal", game_heal}, {"clean", game_clean_player}, {"auto_heal", game_auto_heal}, {"undo_teleport", game_undo_teleport}, {"restore_vitals", game_restore_vitals},
             {"set_god_mode", game_god}, {"set_visible", game_visible}, {"clear_wanted", game_clear_wanted},
-            {"set_never_wanted", game_never_wanted}, {"teleport", game_teleport}, {"set_heading", game_heading},
+            {"set_never_wanted", game_never_wanted}, {"teleport", game_teleport}, {"teleport_ground",game_teleport_ground}, {"teleport_waypoint",game_teleport_waypoint}, {"set_heading", game_heading},
             {"set_health_percent", game_health_percent}, {"freeze", game_freeze_player},
-            {"set_ragdoll_allowed", game_ragdoll}, {"set_seatbelt", game_seatbelt}, {"action_status", game_action_status}});
+            {"set_ragdoll_allowed", game_ragdoll}, {"set_seatbelt", game_seatbelt}, {"action_status", game_action_status},
+            {"set_armour",extension_int<ActionKind::SetArmour,0,10000>},{"restore_stamina",extension_empty<ActionKind::RestoreStamina>},
+            {"restore_health_core",extension_empty<ActionKind::RestoreHealthCore>},{"restore_stamina_core",extension_empty<ActionKind::RestoreStaminaCore>},{"restore_dead_eye_core",extension_empty<ActionKind::RestoreDeadEyeCore>},
+            {"set_run_multiplier",extension_movement<ActionKind::SetRunMultiplier>},{"set_swim_multiplier",extension_movement<ActionKind::SetSwimMultiplier>},
+            {"set_wanted_level",extension_int<ActionKind::SetWantedLevel,0,5>},{"change_model",extension_model},
+            {"inspect_clothing",extension_int<ActionKind::InspectClothing,0,11>},{"clothing",extension_clothing_read},{"set_clothing_component",extension_clothing},
+            {"capture_outfit",extension_empty<ActionKind::CaptureOutfit>},{"captured_outfit",extension_outfit_read},{"apply_outfit",extension_outfit_apply},
+            {"set_hair_tint",extension_hair},{"set_head_overlay",extension_overlay},{"set_face_feature",extension_face},{"set_eye_colour",extension_int<ActionKind::SetEyeColour,0,31>},
+            {"set_heritage",extension_heritage},{"set_overlay_tint",extension_overlay_tint},{"tattoo_catalog",extension_tattoo_catalog},{"apply_tattoo",extension_tattoo},{"clear_tattoos",extension_clear_tattoos},
+            {"set_story_cash_dollars",extension_cash<false>},{"set_story_cash_cents",extension_cash<true>},{"set_attribute_rank",extension_rank},
+            {"cancel_stream",extension_empty<ActionKind::CancelPlayerStream>}});
         i.table("weapons", {{"set_infinite_ammo", game_infinite_ammo}, {"refill_ammo", game_refill_ammo},
-            {"scan", game_scan_weapons}, {"give", game_give_weapon}, {"give_all", game_all_weapons}});
+            {"scan", game_scan_weapons}, {"give", game_give_weapon}, {"give_all", game_all_weapons}, {"set_current_ammo",extension_ammo}});
         i.table("vehicle", {{"get", game_vehicle}, {"spawn", game_spawn_vehicle}, {"set_locked", game_vehicle_lock}, {"auto_protection", game_vehicle_auto_protection}, {"repair", game_vehicle_repair},
             {"wash", game_vehicle_wash}, {"set_dirt", game_vehicle_dirt}, {"set_door", game_vehicle_door},
             {"restore_engine", game_vehicle_restore_engine}, {"take_ownership", game_vehicle_take_ownership},
@@ -1090,9 +1362,15 @@ struct Scripts::Instance {
         i.table("world", {{"clock", game_clock}, {"hold_weather", game_hold_weather}, {"hold_time_scale", game_hold_speed}, {"set_clock", game_set_clock}, {"pause_clock", game_pause_clock},
             {"set_weather", game_set_weather}, {"reset_weather", game_reset_weather}, {"set_rain", game_set_rain},
             {"set_time_scale", game_time_scale}});
+        lua_getglobal(s,"world");lua_setglobal(s,"g_world");
+        lua_getglobal(s,"vehicle");lua_setglobal(s,"g_vehicles");
+        i.table("g_animations",{{"play_scenario",scenario_play},{"stop",scenario_stop},{"catalog",extension_activity_list},{"play_clip",extension_clip},{"stop_clip",extension_empty<ActionKind::StopClip>},{"apply_walking_style",extension_walk},{"reset_walking_style",extension_empty<ActionKind::ResetWalkingStyle>}});
+        i.table("g_camera",{{"set_ped_mode",extension_int<ActionKind::SetPedCamera,0,4>},{"set_vehicle_mode",extension_int<ActionKind::SetVehicleCamera,0,4>}});
+        lua_getglobal(s,"events");lua_setglobal(s,"g_events");
+        i.table("g_spawner",{{"vehicle",game_spawn_vehicle},{"ped",spawn_local_model<VehicleKind::SpawnPed>},{"object",spawn_local_model<VehicleKind::SpawnObject>}});
         i.table("g_stats", {{"snapshot", stats_status}});
         lua_getglobal(s, "g_stats"); lua_setglobal(s, "stats");
-        i.table("g_imgui", {{"notify", notify},
+        i.table("g_imgui", {{"notify", notify}, {"icon", icon}, {"icon_names", icon_names},
                        {"on_draw", on_draw},
                        {"text", text},
                        {"button", button},
@@ -1175,6 +1453,8 @@ struct Scripts::Instance {
         if (luaL_loadstring(s, script_menu::bootstrap) != LUA_OK) return lua_error(s);
         lua_call(s, 0, 1);
         i.menu_ref = luaL_ref(s, LUA_REGISTRYINDEX);
+        if (luaL_loadstring(s, script_utility::bootstrap) != LUA_OK) return lua_error(s);
+        lua_call(s, 0, 0);
         return 0;
     }
     bool start(const std::string& source) {
@@ -1279,8 +1559,8 @@ struct Scripts::Instance {
     }
 
 };
-Scripts::Scripts(std::filesystem::path directory, GamePort* game)
-    : directory_(std::filesystem::absolute(std::move(directory))), game_(game) {
+Scripts::Scripts(std::filesystem::path directory, GamePort* game, PluginPort* plugins)
+    : directory_(std::filesystem::absolute(std::move(directory))), game_(game), plugins_(plugins) {
     std::filesystem::create_directories(directory_);
 }
 Scripts::~Scripts() {

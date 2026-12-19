@@ -21,6 +21,18 @@ int main() {
         }
         check(health>=1,"health entry"); check(wrappers==0,"wrapper count");
     }
+    const auto rdr2 = entries(GameTarget::Rdr2);
+    check(rdr2.size() == 7130, "RDR2 catalogue count");
+    std::unordered_set<std::string_view> rdr2_hashes;
+    std::string_view last_rdr2;
+    bool rdr2_wait = false;
+    for (const auto& e : rdr2) {
+        check(last_rdr2 <= e.name_space, "RDR2 namespace order"); last_rdr2 = e.name_space;
+        check(e.hash && hash_matches(e,e.hash) && rdr2_hashes.insert(e.hash).second, "RDR2 unique canonical hash");
+        check(e.name[0] && e.return_type[0], "RDR2 required metadata");
+        if (name_matches(e,"BUILTIN::WAIT")) rdr2_wait = true;
+    }
+    check(rdr2_wait, "RDR2 builtin reference");
     const auto vi = entries(GameTarget::GtaVI);
     std::unordered_set<std::string_view> vi_hashes;
     for (const auto& e : vi) check(vi_hashes.insert(e.hash).second, "VI unique reference hashes");
@@ -39,5 +51,5 @@ int main() {
     check(has(GameTarget::GtaVI,"PLAYER::VI_REQUEST_PED_OUTFIT_ASYNC"), "VI outfit metadata present");
     check(has(GameTarget::GtaVI,"MISC::_GET_PED_CURRENT_OUTFIT_HASH"), "VI outfit read metadata present");
     check(entries(GameTarget::Unknown).empty(),"unknown isolation");
-    std::cout << "All three reference dictionaries passed structural validation\n";
+    std::cout << "All four reference dictionaries passed structural validation\n";
 }

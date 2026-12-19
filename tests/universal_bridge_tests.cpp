@@ -51,17 +51,25 @@ int main(int argc, char** argv) {
     check(game_bridge().identity().backend == BackendKind::None);
     check(!game_bridge().request_mission_hash());
     check(!select_game_backend(T::Unknown));
+    check(detect_host(L"RDR2.exe", L"Red Dead Redemption 2") == T::Rdr2);
+    check(game_bridge().identity().target == T::Unknown);
     initialise_game_bridge("native-vehicle", log); stop_game_bridge();
     check(!init_calls && !stop_calls && !access_calls);
     std::string_view arg = argv[1];
-    T target = arg == "legacy" ? T::GtaVLegacy : arg == "enhanced" ? T::GtaVEnhanced : T::GtaVI;
+    T target = arg == "legacy" ? T::GtaVLegacy : arg == "enhanced" ? T::GtaVEnhanced : arg == "rdr2" ? T::Rdr2 : T::GtaVI;
     check(select_game_backend(target)); check(select_game_backend(target));
     auto& port = game_bridge();
     check(port.identity().target == target);
-    for (T other : {T::GtaVLegacy, T::GtaVEnhanced, T::GtaVI})
+    for (T other : {T::GtaVLegacy, T::GtaVEnhanced, T::GtaVI, T::Rdr2})
         if (other != target) check(!select_game_backend(other));
     check(&game_bridge() == &port);
-    initialise_game_bridge("native-vehicle", log); stop_game_bridge();
+    initialise_game_bridge("native-vehicle", log);
+    if (target == T::Rdr2) {
+        check(std::string_view(port.snapshot().status).find("ready") != std::string_view::npos);
+        check(!supports(&port, "g_natives"));
+    }
+    stop_game_bridge();
+    if (target == T::Rdr2) check(std::string_view(port.snapshot().status).find("stopped") != std::string_view::npos);
     if(target == T::GtaVEnhanced) check(enhanced_init==1 && enhanced_stop==1 && enhanced_access>0);
     else check(!enhanced_init && !enhanced_stop && !enhanced_access);
     if(target == T::GtaVLegacy) check(legacy_init==1 && legacy_stop==1 && legacy_access>0);

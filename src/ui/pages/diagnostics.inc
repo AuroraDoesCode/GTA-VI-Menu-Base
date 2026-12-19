@@ -15,18 +15,26 @@ void Dashboard::draw_diagnostics() {
                 ImGui::Text("Observed valid speed samples: %.1f Hz", speed_telemetry_.hz);
             else note("Waiting for a one-second measurement window.");
             ImGui::Text("Speedometer: %s", !speedometer_.visible ? "Hidden" : speedometer_.stale ? "Holding last reading" : "Live");
+            ImGui::TextWrapped("HUD sample: %s", speedometer_.reason);
+            ImGui::TextWrapped("Last interruption: %s", speedometer_.last_interruption);
+            ImGui::TextWrapped("Last hide: %s", speedometer_.last_hide);
             note("Observed rate counts distinct valid speed sample ticks seen by the overlay; it is a lower bound on publication rate.");
             section("Native player snapshot");
+            if (game_->identity().target == GameTarget::GtaVI && s.ticks != 0) {
+                ImGui::Text("Sample age: %llu ms", static_cast<unsigned long long>(s.sample_age_ms));
+                ImGui::Text("Snapshot freshness: %s", s.sample_age_ms <= 500 ? "Fresh" : "Stale");
+            }
             if (s.player_valid) {
                 ImGui::Text("Ped: %016llX:%016llX", static_cast<unsigned long long>(s.ped_high),
                             static_cast<unsigned long long>(s.ped_low));
                 ImGui::Text("Model: %08X", s.model);
                 ImGui::Text("Heading: %.2f", s.heading);
                 ImGui::Text("Position: %.2f, %.2f, %.2f", s.x, s.y, s.z);
-                ImGui::Text("Sample age: %llu ms", static_cast<unsigned long long>(s.sample_age_ms));
+                if (game_->identity().target != GameTarget::GtaVI)
+                    ImGui::Text("Sample age: %llu ms", static_cast<unsigned long long>(s.sample_age_ms));
                 ImGui::Text("In vehicle: %s", s.in_vehicle ? "Yes" : "No");
             } else
-                note("No validated sample. Enter offline gameplay and check the log.");
+                note("No valid player sample. Enter gameplay and check the log.");
             if (s.extras_valid)
                 ImGui::Text("Visibility: %s", s.visible ? "Visible" : "Hidden");
         },

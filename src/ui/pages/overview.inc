@@ -24,8 +24,14 @@ void Dashboard::draw_overview(ImU32 accent) {
         section("Game backend");
         const auto identity = game_->identity();
         ImGui::Text("%s / %s", game_display_name(identity.target), backend_name(identity.backend));
-        game_state_line(s.status, s.player_valid);
-        if (identity.backend != BackendKind::Preview)
+        if (identity.target == GameTarget::Rdr2) {
+            ImGui::TextUnformatted(graphics_.composition() ? "UI mode: independent composition" : "UI mode: standalone preview");
+            ImGui::TextWrapped("%s", s.status);
+            if (identity.backend == BackendKind::Preview) ImGui::TextDisabled("Gameplay adapter not installed; generic Lua UI scripts can be loaded manually.");
+        } else game_state_line(s.status, s.player_valid);
+        if (identity.target == GameTarget::Rdr2 && identity.backend != BackendKind::Preview)
+            ImGui::TextDisabled("Native handlers resolved: %llu", static_cast<unsigned long long>(s.native_count));
+        else if (identity.backend != BackendKind::Preview)
             ImGui::TextDisabled("Natives Registered (discovered): %llu   Ambiguous: %llu",
                     static_cast<unsigned long long>(s.native_count),
                     static_cast<unsigned long long>(s.ambiguous_count));

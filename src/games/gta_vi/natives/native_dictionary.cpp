@@ -7,6 +7,7 @@ namespace {
 
 
 #include "native_dictionary_data.inc"
+#include "games/rdr2/typed_natives/dictionary_data.inc"
 constexpr char fold(char c) noexcept { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; }
 bool contains(std::string_view value, std::string_view q) noexcept {
     if (q.size() > value.size()) return false;
@@ -26,6 +27,7 @@ std::span<const NativeEntry> entries(GameTarget target) noexcept {
         case GameTarget::GtaVLegacy: return gta_v_legacy_entries;
         case GameTarget::GtaVEnhanced: return gta_v_enhanced_entries;
         case GameTarget::GtaVI: return gta_vi_entries;
+        case GameTarget::Rdr2: return rdr2_entries;
         default: return {};
     }
 }
@@ -34,6 +36,7 @@ const char* source(GameTarget target) noexcept {
         case GameTarget::GtaVLegacy: return "GTA V reference snapshot (2023-12-19)";
         case GameTarget::GtaVEnhanced: return "GTA V Gen9 reference snapshot (2026-11-26 archive)";
         case GameTarget::GtaVI: return "GTA VI reference snapshot (2026-12-06 archive)";
+        case GameTarget::Rdr2: return "RDR2 archived external RDR2 reference wrapper metadata (builds 1207-1491)";
         default: return "No selected game dictionary";
     }
 }

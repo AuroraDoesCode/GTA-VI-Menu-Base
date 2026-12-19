@@ -2,6 +2,7 @@
 #include "read_only.hpp"
 #include <algorithm>
 #include "core/game_api.hpp"
+#include "core/feature_feedback.hpp"
 namespace aurora::native {
 inline constexpr std::array player_anchors{
     Anchor{"GET_ENTITY_MAX_HEALTH", 0x92E8F3C3EA28A89FULL, 0x03C0A3E0},
@@ -229,6 +230,7 @@ inline bool valid_action(PlayerAction a) noexcept {
     case ActionKind::TimeScale: return a.x >= .1f && a.x <= 1;
     case ActionKind::HealthPercent:
         return std::isfinite(a.x) && a.x >= 1 && a.x <= 100;
+    case ActionKind::TeleportGround:
     case ActionKind::Teleport:
         return valid_coords({a.x, a.y, a.z, 0}) && std::abs(a.x) <= 20000 && std::abs(a.y) <= 20000 &&
                std::abs(a.z) <= 3000;
@@ -360,11 +362,27 @@ inline bool execute_action(Invoker& inv, Guid ped, PlayerAction a, const GameSna
         return bool(inv.invoke<void>(player_anchors[6].hash, ped));
     case ActionKind::NeverWanted:
         return false;
+    case ActionKind::TeleportGround:
     case ActionKind::Teleport:
-        return !s.in_vehicle && bool(inv.invoke<void>(player_anchors[7].hash, ped, Vec3{a.x, a.y, a.z, 0},
-                                                      true, false, false, false, -1.0f));
+        return false;
     default:
         return false;
     }
 }
+
+inline feedback::Verification verify_player_apply(Invoker& inv,Guid ped,PlayerAction a,const GameSnapshot& s) noexcept {
+    using V=feedback::Verification;
+    switch(a.kind){
+    case ActionKind::Heal:case ActionKind::HealthPercent:{
+        auto hp=inv.invoke<int>(anchors[5].hash,ped);if(!hp)return V::Unavailable;
+        int expected=a.kind==ActionKind::Heal?s.max_health:std::max(1,static_cast<int>(s.max_health*a.x/100.f));
+        return hp.value==expected?V::Match:V::Mismatch;
+    }
+    case ActionKind::Visible:{auto v=inv.invoke<bool>(player_anchors[4].hash,ped);return !v?V::Unavailable:v.value==a.on?V::Match:V::Mismatch;}
+    case ActionKind::Heading:{auto v=inv.invoke<float>(anchors[6].hash,ped);return !v||!std::isfinite(v.value)?V::Unavailable:std::abs(std::remainder(v.value-a.x,360.f))<2.f?V::Match:V::Mismatch;}
+    case ActionKind::SetClock:{auto h=inv.invoke<int>(extra_player_anchors[14].hash);auto m=inv.invoke<int>(extra_player_anchors[15].hash);return !h||!m?V::Unavailable:h.value==static_cast<int>(a.x)&&m.value==static_cast<int>(a.y)?V::Match:V::Mismatch;}
+    default:return V::Unavailable;
+    }
+}
+
 }

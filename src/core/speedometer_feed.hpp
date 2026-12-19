@@ -1,7 +1,23 @@
 #pragma once
 #include "core/game_api.hpp"
+#include <cmath>
 namespace aurora {
-// Caller owns synchronization. Publication time and tick are independent of the full snapshot.
+inline bool valid_fuel_fraction(float fraction) noexcept {
+    return std::isfinite(fraction)&&fraction>=0.f&&fraction<=1.f;
+}
+
+
+inline void attach_speedometer_fuel(GameSnapshot& speed,const GameSnapshot& source,std::uint64_t source_age_ms) noexcept {
+    speed.vehicle_fuel_fraction=-1.f;
+    if(source_age_ms>500||!source.player_valid||!source.vehicle_valid||!source.in_vehicle||
+       !speed.player_valid||!speed.vehicle_valid||!speed.in_vehicle||
+       (!speed.vehicle_low&&!speed.vehicle_high)||(!speed.ped_low&&!speed.ped_high)||
+       speed.vehicle_low!=source.vehicle_low||speed.vehicle_high!=source.vehicle_high||
+       speed.ped_low!=source.ped_low||speed.ped_high!=source.ped_high||
+       !valid_fuel_fraction(source.vehicle_fuel_fraction))return;
+    speed.vehicle_fuel_fraction=source.vehicle_fuel_fraction;
+}
+
 struct SpeedometerFeed {
     GameSnapshot value{};
     std::uint64_t stamp{}, sequence{};
@@ -30,4 +46,4 @@ struct SpeedometerFrameGate {
         last = frame; seen = true; return true;
     }
 };
-} // namespace aurora
+}

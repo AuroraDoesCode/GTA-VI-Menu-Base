@@ -57,7 +57,7 @@ GetHandler get_handler = nullptr;
 std::atomic_bool resolver_fault{false};
 Retry retry;
 
-// Gameplay path (see script_hook.hpp, from YimMenu). Natives run only on main_persistent, in story mode.
+
 using RunThreadsFn = bool (*)(std::uint32_t);
 std::atomic_bool table_ready{false}, armed{false}, poisoned{false}, vm_seen{false}, story_seen{false};
 std::atomic_flag callback_busy = ATOMIC_FLAG_INIT;
@@ -65,7 +65,7 @@ std::uintptr_t thread_array = 0;
 Mode gameplay_mode = Mode::Off;
 RunThreadsFn original_run = nullptr;
 void* vm_target = nullptr;
-Retry tick_retry;  // game thread only
+Retry tick_retry;
 const char* last_sample_status = nullptr;
 void report(const char* s) noexcept {
     if (logger) logger(s);
@@ -211,9 +211,9 @@ bool attempt() noexcept {
                       probe.reference_usable, reference_count);
         report(message);
         if (armed.load(std::memory_order_acquire)) {
-            bridge.publish("Legacy: native handler table validated; waiting for validated story script", probe.table.usable);
+            bridge.publish("Legacy: native handlers validated; waiting for script context", probe.table.usable);
             table_ready.store(true, std::memory_order_release);
-            report("Legacy: handler table validated; natives run only inside the verified story-script context");
+            report("Legacy: handler table validated; natives run only inside the verified script context");
         } else {
             bridge.publish("Legacy: native handler table validated; script context not configured, gameplay off", probe.table.usable);
             report("Legacy: handler table validated; no native has been executed and none will be (no script context)");
@@ -251,12 +251,40 @@ bool guarded_dispatch(NativeFn fn, ScriptCallContext* ctx) noexcept {
         return false;
     }
 }
-// NativePort over the Legacy invoker. Usable only while a NativeInvoker::Scope is open on this thread; outside one
-// the invoker itself refuses every call (Error::disabled).
+
+
 class Port final : public NativePort {
   public:
     std::uint64_t registered_count() const noexcept override {
         return table_ready.load(std::memory_order_acquire) && !poisoned ? NativeTable::usable_count() : 0;
+    }
+    bool player_native_available(uint64_t h) const noexcept override { if(!table_ready.load(std::memory_order_acquire)||poisoned)return false;auto i=native_index(h);return i&&NativeTable::usable(*i); }
+    std::optional<black_hole::Vec3> black_hole_hit(int handle) noexcept override {
+        if(!black_hole_ready())return {};
+        int32_t hit=0,entity=0;ScrVector at{},normal{};
+        const auto r=NativeInvoker::call<4848,int,true>(handle,&hit,&at,&normal,&entity);
+        if(!r&&r.error==native::Error::backend_fault)poisoned=true;
+        if(!r||r.value!=2||!hit)return {};
+        const black_hole::Vec3 result{at.x,at.y,at.z};
+        return black_hole::finite(result)?std::optional<black_hole::Vec3>{result}:std::nullopt;
+    }
+    auto_drive::Capabilities auto_drive_caps() const noexcept override {
+        if(!(table_ready.load(std::memory_order_acquire)&&!poisoned))return {};
+        return v_auto_drive::capabilities([](uint64_t h){auto i=native_index(h);return i&&NativeTable::usable(*i);});
+    }
+    std::optional<auto_drive::Point> auto_drive_node(auto_drive::Point p) noexcept override {
+        if(!auto_drive_caps().destination)return {};
+        ScrVector at{};float heading=0.f;
+        const auto r=NativeInvoker::call<3806,int,true>(p[0],p[1],p[2],&at,&heading,1,3.f,0.f);
+        if(!r&&r.error==native::Error::backend_fault)poisoned=true;
+        if(!r||!r.value)return {};
+        auto_drive::Point result{at.x,at.y,at.z};
+        return auto_drive::valid_point(result)?std::optional<auto_drive::Point>{result}:std::nullopt;
+    }
+    bool black_hole_ready() const noexcept override {
+        if(!(table_ready.load(std::memory_order_acquire)&&!poisoned)) return false;
+        for(auto h:v_black_hole::required){if(h==v_black_hole::h::explode||h==v_black_hole::h::entity_model||h==v_black_hole::h::static_entity||h==v_black_hole::h::set_health||h==v_black_hole::h::set_engine||h==v_black_hole::h::attached_to||h==v_black_hole::h::ped_vehicle||h==v_black_hole::h::project||h==v_black_hole::h::closest_object||h==v_black_hole::h::last_vehicle||h==v_black_hole::h::vehicle_blip)continue;const auto i=native_index(h);if(!i||!NativeTable::usable(*i))return false;}
+        return true;
     }
     std::optional<Cells> invoke(std::uint64_t h, std::initializer_list<std::uint64_t> a, unsigned cells) noexcept override {
         if (poisoned || !table_ready.load(std::memory_order_acquire) || a.size() > 16 || cells < 1 || cells > 3) return {};
@@ -296,7 +324,7 @@ class Tls final : public script_hook::TlsAccess {
         }
     }
 };
-// One gameplay callback: adopt the story thread, open the invoker window, tick the backend.
+
 void gameplay_tick() noexcept {
     static const ProcessMemory memory;
     static Tls tls;
@@ -331,7 +359,7 @@ void gameplay_tick() noexcept {
     if (sampled.player_valid) tick_retry.ready();
     else tick_retry.defer(now);
 }
-// Hook on run_script_threads(uint32_t), called once per frame on the game's main thread outside any script.
+
 bool run_threads_hook(std::uint32_t ops) {
     if (armed.load(std::memory_order_acquire) && !poisoned && table_ready.load(std::memory_order_acquire) &&
         !callback_busy.test_and_set(std::memory_order_acquire)) {
@@ -349,7 +377,7 @@ void gameplay_fault(const char* reason) noexcept {
 bool executable_start(std::uintptr_t p) noexcept { return executable(p) && is_function_start(p); }
 bool in_image(std::uintptr_t p) noexcept { return p >= image_base && p < image_end; }
 
-// Returns an empty reason on success (hook installed, backend attached) or why the gameplay path stays off.
+
 const char* install_script_hook(Mode mode) noexcept {
     static const ProcessMemory memory;
     std::optional<std::uintptr_t> found;
@@ -404,7 +432,7 @@ void initialise_legacy_game_bridge(const char* mode, void (*log)(const char*) no
     const std::string_view requested = mode ? mode : "off";
     const bool probe = requested == "native-readonly" || requested == "native-player" || requested == "native-vehicle";
     if (!probe) {
-        bridge.publish("UI/SDK preview: native probe disabled; set explicit offline game_mode.txt to enable", 0);
+        bridge.publish("UI/SDK preview: native probe disabled; configure game_mode.txt to enable", 0);
         report("Legacy: native probe disabled by configuration; no game memory is read");
         return;
     }
@@ -434,7 +462,7 @@ void initialise_legacy_game_bridge(const char* mode, void (*log)(const char*) no
         bridge.publish(hook_reason, 0);
         report(hook_reason);
     } else {
-        report("Legacy: script hook installed (YimMenu run_script_threads); natives stay off until the table validates");
+        report("Legacy: script hook installed (external game reference run_script_threads); natives stay off until the table validates");
     }
     bridge.publish(armed.load() ? "Legacy: resolving native handler table; gameplay armed"
                                 : "Legacy: resolving native handler table",

@@ -1,5 +1,5 @@
 #pragma once
-#include "core/vehicle_catalog.hpp"
+#include "games/gta_vi/catalogues/vehicle_models.hpp"
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -12,7 +12,7 @@
 #include <string_view>
 #include <utility>
 namespace aurora::vi::garage {
-// Local design records only. No connection to a game action or native call.
+
 struct Build {
     std::string name;
     std::uint64_t model = 0;

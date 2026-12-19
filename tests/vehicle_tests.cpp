@@ -1,9 +1,10 @@
 #include "games/gta_vi/natives/vehicle_actions.hpp"
 #include "games/gta_vi/natives/tracker_presets.hpp"
-#include "core/vehicle_catalog.hpp"
+#include "games/gta_vi/catalogues/vehicle_models.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 using namespace aurora;using namespace aurora::native;
 void check_impl(bool v, int line){if(!v){std::cerr<<"FAIL line "<<line<<'\n';std::abort();}}
 #define check(value) check_impl((value), __LINE__)
@@ -54,10 +55,32 @@ Error speed_mock(void* user,Hash h,Context& c) noexcept {
     if(h==vh(VSpeed)) { if(m.fault)return Error::backend_fault;set(m.speed);return Error::ok; }
     return Error::backend_fault;
 }
+struct FuelMock {float cap=50.f, level=25.f;bool touch=true, fail=false;unsigned calls=0;};
+Error fuel_mock(void* user,Hash h,Context& c) noexcept {
+    auto& m=*static_cast<FuelMock*>(user);++m.calls;
+    check(h==0x9D3825FF88C2ACF0ULL&&c.slots==4&&c.args[0]==vehicle.low&&c.args[1]==vehicle.high);
+    check(c.args[2]%16==0&&c.args[3]%16==0&&c.args[2]!=c.args[3]);
+    if(m.fail)return Error::backend_fault;
+    auto* cap=reinterpret_cast<float*>(c.args[2]);auto* level=reinterpret_cast<float*>(c.args[3]);
+    if(m.touch){cap[0]=m.cap;level[0]=m.level;cap[3]=level[3]=0.f;}
+    return Error::ok;
+}
 int main(){
+    FuelMock fuel;Invoker fuel_inv(fuel_mock,&fuel,4);
+    check(read_fuel_fraction(fuel_inv,vehicle)==.5f);
+    fuel.level=0.f;check(read_fuel_fraction(fuel_inv,vehicle)==0.f);
+    fuel.level=50.f;check(read_fuel_fraction(fuel_inv,vehicle)==1.f);
+    fuel.level=50.1f;check(read_fuel_fraction(fuel_inv,vehicle)==1.f);
+    fuel.level=60.f;check(!read_fuel_fraction(fuel_inv,vehicle));
+    fuel.level=25.f;fuel.cap=0;check(!read_fuel_fraction(fuel_inv,vehicle));
+    fuel.cap=50;fuel.level=-1;check(!read_fuel_fraction(fuel_inv,vehicle));
+    fuel.level=std::numeric_limits<float>::quiet_NaN();check(!read_fuel_fraction(fuel_inv,vehicle));
+    fuel.level=25;fuel.touch=false;check(!read_fuel_fraction(fuel_inv,vehicle));
+    fuel.touch=true;fuel.fail=true;check(!read_fuel_fraction(fuel_inv,vehicle));
+    const auto fuel_calls=fuel.calls;check(!read_fuel_fraction(fuel_inv,{})&&fuel.calls==fuel_calls);
     SpeedMock speed; Invoker speed_inv(speed_mock,&speed,4);
     auto reading=read_speedometer(speed_inv,ped);
-    check(reading.player_valid&&reading.in_vehicle&&reading.vehicle_valid&&reading.vehicle_speed==17.f&&speed.calls==4);
+    check(reading.player_valid&&reading.in_vehicle&&reading.vehicle_valid&&reading.vehicle_speed==17.f&&reading.ped_low==ped.low&&reading.ped_high==ped.high&&speed.calls==4);
     speed.in=false; speed.calls=0; reading=read_speedometer(speed_inv,ped);
     check(reading.player_valid&&!reading.in_vehicle&&!reading.vehicle_valid&&speed.calls==1);
     speed.in=true; speed.exists=false; speed.calls=0; reading=read_speedometer(speed_inv,ped);
@@ -117,6 +140,12 @@ int main(){
  check(vehicle_grip_delta(3.f,20.f,.2f)==0.f);
  std::uint32_t picked=0;
  const std::vector<std::uint32_t> presets{0x526BC3A0u,0x100u,0x200u,0x6459677Bu,0x300u};
+ check(select_vehicle_preset(presets,0x200u));
+ check(!select_vehicle_preset(presets,0x526BC3A0u));
+ check(!select_vehicle_preset(presets,0x999u));
+ check(!select_vehicle_preset(presets,0));
+ check(valid_vehicle_action({VehicleKind::InspectPresets}));
+ VehicleAction select{VehicleKind::PresetSelect};select.model=0x200;check(valid_vehicle_action(select));select.model=0x100000000ULL;check(!valid_vehicle_action(select));
  check(cycle_vehicle_preset(presets,0,true,picked)&&picked==0x100u);
  check(cycle_vehicle_preset(presets,0x100u,true,picked)&&picked==0x200u);
  check(cycle_vehicle_preset(presets,0x200u,true,picked)&&picked==0x300u);

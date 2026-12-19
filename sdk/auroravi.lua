@@ -112,6 +112,10 @@ function game.set_never_wanted(enabled) end
 
 
 function game.teleport(x, y, z) end
+---@return boolean
+function game.teleport_ground(x, y, z_hint) end
+---@return boolean
+function game.teleport_waypoint() end
 
 
 function game.action_status() end
@@ -219,6 +223,10 @@ function player.set_never_wanted(enabled) end
 
 
 function player.teleport(x, y, z) end
+---@return boolean
+function player.teleport_ground(x, y, z_hint) end
+---@return boolean
+function player.teleport_waypoint() end
 
 
 function player.set_heading(degrees) end
@@ -238,6 +246,38 @@ function player.set_seatbelt(enabled) end
 
 function player.action_status() end
 
+
+function player.set_armour(amount) end
+function player.restore_stamina() end
+function player.restore_health_core() end
+function player.restore_stamina_core() end
+function player.restore_dead_eye_core() end
+function player.set_run_multiplier(multiplier) end
+function player.set_swim_multiplier(multiplier) end
+function player.set_wanted_level(level) end
+function player.change_model(hash32) end
+function player.inspect_clothing(slot) end
+function player.clothing(slot) end
+function player.set_clothing_component(slot, drawable, texture) end
+function player.capture_outfit() end
+---@return string|nil
+function player.captured_outfit() end
+function player.apply_outfit(record, include_hair) end
+function player.set_hair_tint(primary, highlight) end
+function player.set_head_overlay(slot, index, opacity) end
+function player.set_face_feature(slot, amount) end
+function player.set_heritage(shape_first, shape_second, skin_first, skin_second, shape_mix, skin_mix) end
+function player.set_overlay_tint(slot, primary, secondary) end
+function player.tattoo_catalog() end
+function player.apply_tattoo(id) end
+function player.clear_tattoos(confirm) end
+function player.set_eye_colour(index) end
+function player.set_story_cash_dollars(amount) end
+function player.set_story_cash_cents(amount) end
+function player.set_attribute_rank(slot, rank) end
+function player.cancel_stream() end
+
+
 weapons = {}
 
 
@@ -245,6 +285,7 @@ function weapons.set_infinite_ammo(enabled) end
 
 
 function weapons.refill_ammo() end
+function weapons.set_current_ammo(hash32, amount) end
 
 
 function weapons.scan() end
@@ -312,10 +353,8 @@ function vehicle.set_neon_channels(left, right, front, back) end
 function vehicle.set_neon_colour(red, green, blue) end
 
 
-function vehicle.set_neon_channels(left, right, front, back) end
 
 
-function vehicle.set_neon_colour(red, green, blue) end
 
 
 function vehicle.ground() end
@@ -416,6 +455,15 @@ function script.cancel(id) end
 
 g_imgui = {}
 ui = g_imgui
+
+
+---@param name string
+---@return string|nil
+function g_imgui.icon(name) end
+
+
+---@return string[]
+function g_imgui.icon_names() end
 
 
 function g_imgui.on_draw(fn) end
@@ -689,6 +737,48 @@ function g_globals.search(query, offset, limit) end
 function g_globals.find(name) end
 
 
+---@param key string
+---@param value integer
+---@return boolean, string?
+function g_globals.write_int(key, value) end
+---@param key string
+---@param value string
+---@return boolean, string?
+function g_globals.write_string(key, value) end
+---@param key string
+---@param value number
+---@return boolean, string?
+function g_globals.write_float(key, value) end
+---@param key string
+---@param value boolean
+---@return boolean, string?
+function g_globals.write_bool(key, value) end
+---@param key string
+---@return integer?, string?
+function g_globals.read_int(key) end
+---@param key string
+---@return string?, string?
+function g_globals.read_string(key) end
+---@param key string
+---@return number?, string?
+function g_globals.read_float(key) end
+---@param key string
+---@return boolean?, string?
+function g_globals.read_bool(key) end
+---@param key string
+---@return boolean
+function g_globals.supports(key) end
+---@param key string
+---@return boolean
+function g_globals.exists(key) end
+---@param key string
+---@return string?, string?
+function g_globals.type(key) end
+---@param key string
+---@return boolean, string?
+function g_globals.reset(key) end
+
+
 function g_locals.load_reference(document) end
 function g_locals.clear() end
 
@@ -722,3 +812,136 @@ CLOCK = {}
 
 
 function g_natives.binding(name) end
+
+
+function vehicle.flip_upright() end
+function vehicle.fix_tyres() end
+function vehicle.open_all_doors() end
+function vehicle.speed_boost() end
+function vehicle.cruise(enabled, speed_kmh) end
+function notifications.success(message) end
+function notifications.info(message) end
+function notifications.warning(message) end
+function notifications.warn(message) end
+function notifications.error(message) end
+function logger.verbose(message) end
+function logger.warn(message) end
+function logger.error(message) end
+function logger.trace(message) end
+function util.time() end
+function util.get_game_version() end
+function script.require_game_build(build) end
+function script.run_in_callback(fn) end
+function script.yield(ms) end
+function MenuRef:get_menu_name() end
+function MenuRef:set_menu_name(title) end
+function MenuRef:add_category(title) end
+function MenuRef:add_group(title) end
+function MenuRef:add_collapsing_header(title) end
+function MenuRef:find_submenu(title) end
+function MenuRef:get_submenu(title) end
+function MenuRef:find_group(title) end
+function MenuRef:find_category(title) end
+---@class Vector3
+Vector3 = {}
+---@return Vector3
+function Vector3.new(x,y,z) end
+function Vector3:get_coords() end
+function Vector3:get_x() end
+function Vector3:get_y() end
+function Vector3:get_z() end
+function Vector3:set_x(x) end
+function Vector3:set_y(y) end
+function Vector3:set_z(z) end
+function Vector3:is_zero() end
+function Vector3:magnitude() end
+function Vector3:get_distance(other) end
+function Vector3:normalized() end
+function Vector3:dot(other) end
+function Vector3:cross(other) end
+function Vector3:lerp(other,t) end
+---@class AuroraCommand
+local AuroraCommand = {}
+function AuroraCommand:get_name() end
+function AuroraCommand:get_desc() end
+function AuroraCommand:get_value() end
+function AuroraCommand:set_value(value) end
+function AuroraCommand:call() end
+function AuroraCommand:draw() end
+commandmgr = {}
+---@return AuroraCommand
+function commandmgr.get_command(name) end
+---@return AuroraCommand
+function commandmgr.add_command(name,desc,fn) end
+---@return AuroraCommand
+function commandmgr.add_bool_command(name,desc,default,fn) end
+---@return AuroraCommand
+function commandmgr.add_looped_command(name,desc,default,fn) end
+---@return AuroraCommand
+function commandmgr.add_int_command(name,desc,min,max,default,fn) end
+---@return AuroraCommand
+function commandmgr.add_float_command(name,desc,min,max,default,fn) end
+---@return AuroraCommand
+function commandmgr.add_list_command(name,desc,items,default,fn) end
+
+
+g_plugins = {}
+---@return boolean
+function g_plugins.available() end
+---@param name string
+---@return boolean|nil, string|nil
+function g_plugins.load(name) end
+---@param name string
+---@return boolean|nil, string|nil
+function g_plugins.unload(name) end
+---@param name string
+---@return boolean
+function g_plugins.is_loaded(name) end
+---@class AuroraPluginInfo
+---@field name string
+---@field version string
+---@field description string
+---@field loaded boolean
+---@return AuroraPluginInfo[]
+function g_plugins.list() end
+---@param name string
+---@return string|nil
+function g_plugins.get_version(name) end
+---@param name string
+---@return AuroraPluginInfo|nil
+function g_plugins.get_info(name) end
+
+
+g_world = world
+
+g_vehicles = vehicle
+
+g_events = events
+g_spawner = {}
+
+function g_spawner.vehicle(model_key, warp, ground) end
+
+function g_spawner.ped(model_key) end
+
+function g_spawner.object(model_key, x, y, z) end
+g_animations = {}
+
+function g_animations.play_scenario(hash) end
+function g_animations.stop() end
+
+function g_animations.catalog() end
+function g_animations.play_clip(id, duration_ms, rate, loop) end
+function g_animations.stop_clip() end
+function g_animations.apply_walking_style(id) end
+function g_animations.reset_walking_style() end
+g_camera = {}
+function g_camera.set_ped_mode(mode) end
+function g_camera.set_vehicle_mode(mode) end
+g_math = {}
+---@return Vector3
+function g_math.vec3(x,y,z) end
+function g_math.clamp(value,low,high) end
+function g_math.lerp(a,b,t) end
+function g_math.distance(a,b) end
+---@return Vector3
+function g_math.heading_vector(degrees) end

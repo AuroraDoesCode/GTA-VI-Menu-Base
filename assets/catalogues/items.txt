@@ -1,0 +1,241 @@
+Medical & Buffs | Adrenaline | 0x11b52f05
+Medical & Buffs | Ammo Pack | 0xbfd0c5c4
+Medical & Buffs | Explosives Pack | 0x083e46a4
+Medical & Buffs | First Aid Kit | 0xd2801c3f
+Medical & Buffs | Pure Manifestick | 0x38586be1
+Medical & Buffs | Trauma Kit | 0x5d2bdb2e
+Medical & Buffs | Veterinary Pills | 0xa6d437af
+Medical & Buffs | Vitality Manifestick | 0x06210773
+Drugs & Smokes | CBD Soda | 0x40e3c482
+Drugs & Smokes | Cigar | 0xb01c5ee2
+Drugs & Smokes | Cigarette | 0xffb8ad1b
+Drugs & Smokes | Cigarettes | 0x3c9c3511
+Drugs & Smokes | Coke Baggie | 0x86c4f67d
+Drugs & Smokes | Driip Vape | 0xdbeca8c0
+Drugs & Smokes | Joint | 0xa1de5a95
+Drugs & Smokes | Macizo Cigar | 0x2c9435b6
+Drugs & Smokes | Vape | 0xd8fffde9
+Drugs & Narcotics | Acid | 0x1447376b
+Drugs & Narcotics | Acid Baggie | 0xafe9dbaa
+Drugs & Narcotics | Anabolics | 0xb86e6a13
+Drugs & Narcotics | Bag of Drugs (#1) | 0x09b0ec87
+Drugs & Narcotics | Bag of Drugs (#2) | 0xf772480a
+Drugs & Narcotics | Cannabis Vape Oil | 0xb09043fb
+Drugs & Narcotics | Cocaine | 0xe60d02f5
+Drugs & Narcotics | Crystal | 0x446b2ffd
+Drugs & Narcotics | Ecstasy | 0xed5fee9f
+Drugs & Narcotics | Half Brick Cocaine | 0xc4068de5
+Drugs & Narcotics | Molly | 0xf7e34c21
+Drugs & Narcotics | Pills | 0x8f9d8cfa
+Drugs & Narcotics | Purple Drank | 0x2344ad8c
+Drugs & Narcotics | Shrooms | 0x849efa14
+Drugs & Narcotics | Skimmed Brick of Cocaine | 0xd298fd10
+Drugs & Narcotics | Stash Bag of Narcotics | 0x49128045
+Drugs & Narcotics | Tub of Chemicals | 0x9a821808
+Drugs & Narcotics | Weed | 0xbefb879f
+Food & Snacks | Angel-Os | 0x8c89f165
+Food & Snacks | Apple | 0xf7680b7a
+Food & Snacks | Bam's Buns | 0xef98fd0e
+Food & Snacks | Belial Hot Sauce | 0xa73aaf14
+Food & Snacks | Bocadillos Chips | 0x590ff684
+Food & Snacks | Candy Bar | 0xf196d11c
+Food & Snacks | Candybox Milk Chocolate | 0x016f1802
+Food & Snacks | Cheese Pasta | 0x084e4017
+Food & Snacks | Chips | 0xc62e4529
+Food & Snacks | Chocolate | 0xfc90afcd
+Food & Snacks | Empanada (#1) | 0x6dbaea0e
+Food & Snacks | Empanada (#2) | 0x835296dd
+Food & Snacks | Energy Bar (#1) | 0x71368dcf
+Food & Snacks | Energy Bar (#2) | 0x97f6c5f7
+Food & Snacks | Flaming O's Chili Chips | 0xc2af49a0
+Food & Snacks | Fruit | 0xaebd5b84
+Food & Snacks | Fuel Tank Protein Bar | 0x2beda44a
+Food & Snacks | Glazed Donut | 0xb8399391
+Food & Snacks | Granola Bar | 0x9acf60dc
+Food & Snacks | Hors d'Oeuvres | 0x9323dac4
+Food & Snacks | Hot Dog | 0x342c6fb4
+Food & Snacks | Mac and Cheese | 0x5cfd3336
+Food & Snacks | Maize Balls | 0xf3b3957b
+Food & Snacks | Meteorite Bar | 0x306775f6
+Food & Snacks | Muesli | 0x36e74621
+Food & Snacks | Pet Snack | 0xaaff362c
+Food & Snacks | Pet Snacks x10 | 0x98c9086d
+Food & Snacks | Phat Chips | 0x1bfbee46
+Food & Snacks | Protein Bar | 0x469217fc
+Food & Snacks | Quads Chips | 0xe4679774
+Food & Snacks | Sandwich (#1) | 0x368f81f6
+Food & Snacks | Sandwich (#2) | 0xb34b51f9
+Food & Snacks | Throb Protein Bar | 0xfb46c2fd
+Food & Snacks | Zombix | 0x2d06662e
+Drinks & Energy | Blitz Berry Smoothie | 0x24e8ffc5
+Drinks & Energy | Blitz Green Smoothie | 0xb6332257
+Drinks & Energy | Coffee (#1) | 0x08c43c79
+Drinks & Energy | Coffee (#2) | 0x422829a1
+Drinks & Energy | Coffee (#3) | 0x980a7e5e
+Drinks & Energy | Coffee (#4) | 0xbdb678bc
+Drinks & Energy | Coffee (#5) | 0xeb2f2d22
+Drinks & Energy | Coffee (#6) | 0xf6f998e4
+Drinks & Energy | Coffee Grounds | 0xd36b5c2b
+Drinks & Energy | eCola Soda | 0x74d97430
+Drinks & Energy | Energy Drink | 0x8657f47f
+Drinks & Energy | Fizzazz Soda | 0xaa685f49
+Drinks & Energy | Mr Enigma Soda | 0x140fb29a
+Drinks & Energy | Protein Shake (#1) | 0x24b65dfa
+Drinks & Energy | Protein Shake (#2) | 0x559c7b9f
+Drinks & Energy | Rainé Water | 0x69bc5388
+Drinks & Energy | Smoothie (#1) | 0x258b0101
+Drinks & Energy | Smoothie (#2) | 0xa1874bb6
+Drinks & Energy | Soda | 0x3324b79c
+Drinks & Energy | Soda Bottle | 0xc16ec68a
+Drinks & Energy | Sprunk Fuel Soda | 0xf1141769
+Drinks & Energy | Sprunk Soda | 0x3f9c09b6
+Drinks & Energy | Water | 0x557e7e91
+Alcohol | Barracho 6-Pack | 0xe7db948f
+Alcohol | Barracho Beer | 0x9a004546
+Alcohol | Beer | 0x12d0b68b
+Alcohol | Champagne (#1) | 0x2f757aa2
+Alcohol | Champagne (#2) | 0x507f402d
+Alcohol | Dreich Pilsner | 0xa3e67035
+Alcohol | La Nuit Étoilée Champagne | 0xdd0ac33a
+Alcohol | Lavazas 6-Pack | 0x1b91fbfb
+Alcohol | Lavazas Beer | 0xa8b4c17a
+Alcohol | Logger 6-Pack | 0xaef4a2d2
+Alcohol | Logger Beer | 0x1b00d542
+Alcohol | Macbeth Whiskey | 0x2a91a3b2
+Alcohol | Patriot 6-Pack | 0x0c6e5db4
+Alcohol | Patriot Beer | 0x367de062
+Alcohol | Pindayho 6-Pack | 0x5377ebc6
+Alcohol | Pindayho Beer | 0x644970a6
+Alcohol | Pißwasser 6-Pack | 0xa97b9828
+Alcohol | Pißwasser Can | 0x6ce9804c
+Alcohol | Pißwasser Pilsner | 0xf6267653
+Alcohol | Red: Crimson Harlot | 0x2e232a99
+Alcohol | Stronzo Beer | 0xbd76596e
+Tools & Heist Gear | Advanced Jammer | 0x00829e1b
+Tools & Heist Gear | Bolt Cutters | 0x291f11d3
+Tools & Heist Gear | Cable Tie | 0xad4c3faf
+Tools & Heist Gear | Cut-Off Tool | 0x4585125a
+Tools & Heist Gear | Dye Pack Jammer | 0x8642d967
+Tools & Heist Gear | Flash Drive | 0xddfaae18
+Tools & Heist Gear | Key Cloner | 0x80718941
+Tools & Heist Gear | Lockpick | 0x54e65fba
+Tools & Heist Gear | Parachute | 0x02874ce7
+Tools & Heist Gear | Plate Changer | 0x2dec0628
+Tools & Heist Gear | Police Scanner | 0xcbbc1170
+Tools & Heist Gear | Prybar | 0x7f0af9fe
+Tools & Heist Gear | Relay Box | 0xa15e194b
+Tools & Heist Gear | Screwdriver | 0xc7b2d735
+Tools & Heist Gear | Slim Jim | 0xb1a3c751
+Tools & Heist Gear | Snap Gun | 0xee916660
+Tools & Heist Gear | Tracker Jammer | 0x311b5b76
+Fishing Lures | Candy Cane Lure | 0x4ffa2a05
+Fishing Lures | Large Saltwater Lure | 0x145128d1
+Fishing Lures | Medium Freshwater Lure | 0xd6bb7c59
+Fishing Lures | Medium Saltwater Lure | 0x7ade4a3f
+Fishing Lures | Small Freshwater Lure | 0xfdff976a
+Fishing Lures | Small Saltwater Lure | 0x0fd29421
+Bags & Containers | Backpack | 0x2ee67ffc
+Bags & Containers | Bag | 0x65bbf8fb
+Bags & Containers | Briefcase | 0xee36f420
+Bags & Containers | Cooler | 0x6d43d8e2
+Bags & Containers | Crate | 0x95bffb5e
+Bags & Containers | Explosives Bag | 0x07152eae
+Bags & Containers | Stash Bag | 0x8c703474
+Bags & Containers | Tote Bag | 0x40ef866b
+Bags & Containers | Wallet | 0x396f1939
+Valuables & Cash | Bag of Cash (#1) | 0x0c464432
+Valuables & Cash | Bag of Cash (#2) | 0x1e04e7af
+Valuables & Cash | Cash (#1) | 0xcd1039bd
+Valuables & Cash | Cash (#2) | 0x7c407083
+Valuables & Cash | Cash Cassette | 0x700874c8
+Valuables & Cash | Cash Stacks | 0x661b9048
+Valuables & Cash | Gold | 0xb6fb86ed
+Valuables & Cash | Imitation Jewelry | 0x8f07f1c7
+Valuables & Cash | Jewelry (#1) | 0x961ede90
+Valuables & Cash | Jewelry (#2) | 0xc7e59bac
+Valuables & Cash | Marked Bills (#1) | 0x0e75d177
+Valuables & Cash | Marked Bills (#2) | 0x20b875fc
+Valuables & Cash | Marked Bills (#3) | 0x38aa25df
+Valuables & Cash | Marked Bills (#4) | 0x4d394efd
+Valuables & Cash | Marked Bills (#5) | 0xfaef2a6a
+Valuables & Cash | Necklace | 0xc79e8afa
+Valuables & Cash | Precious Jewelry | 0xf0c21b48
+Valuables & Cash | Stash Bag of Cash | 0x6dd5a792
+Valuables & Tech | Blackmail Data | 0x2f8097e5
+Valuables & Tech | Cell Phone | 0x6fd2d455
+Valuables & Tech | Credit Card | 0x8db5310b
+Valuables & Tech | Data | 0x7572a56f
+Valuables & Tech | Diamond Chain | 0x42356b56
+Valuables & Tech | Financial Data | 0x84443a8f
+Valuables & Tech | Gems | 0xb705af17
+Valuables & Tech | Personal Data | 0x11b6ea1e
+Valuables & Tech | Smart Phone | 0x84648fa4
+Valuables & Tech | Treasure Set Lost Incan Gold | 0xb1bb2c33
+Valuables & Tech | VIP Data | 0x8c3a2101
+Contraband & Supplies | Airbag | 0x6cc40f2c
+Contraband & Supplies | Car Battery | 0xe03c56ba
+Contraband & Supplies | Coolant | 0x92e263e5
+Contraband & Supplies | Document Tube | 0x22e270ef
+Contraband & Supplies | Engine Oil | 0x9ce8d88d
+Contraband & Supplies | Fertilizer | 0x8df809c7
+Contraband & Supplies | Fuel | 0x0043fa87
+Contraband & Supplies | Grocery Bag | 0xb9118460
+Contraband & Supplies | Handbag | 0x2d3b4f13
+Contraband & Supplies | Hardware | 0xe31bb532
+Contraband & Supplies | Propane | 0xaf8c8d6d
+Contraband & Supplies | Propane Tank | 0xe3248cd4
+Throwables & Gear | Flash Grenade | 0x9aaa64ac
+Throwables & Gear | Frag Grenade | 0x2144350e
+Throwables & Gear | Golf Ball | 0x6d3194f3
+Throwables & Gear | Grenade Launcher Ammo | 0x57bd498f
+Throwables & Gear | Molotov | 0x5633f9d5
+Throwables & Gear | Sticky Bomb | 0xf84b15c2
+Throwables & Gear | Tennis Ball | 0x03b11851
+Ammo Packs | Assault Rifle Ammo | 0x0d05319f
+Ammo Packs | Coil Shocker Charge | 0x7ee6caa1
+Ammo Packs | Flare Gun Ammo | 0x171f0cf9
+Ammo Packs | Homing Launcher Ammo | 0x67e45803
+Ammo Packs | Machine Gun Ammo | 0x6aa1343f
+Ammo Packs | Pistol Ammo | 0x743d4f54
+Ammo Packs | Revolver Ammo | 0x64356159
+Ammo Packs | RPG Ammo | 0x96a68870
+Ammo Packs | Rubber Assault Rifle Ammo | 0x30240037
+Ammo Packs | Rubber Pistol Ammo | 0xc2a7045a
+Ammo Packs | Shotgun Ammo | 0x90083d3b
+Ammo Packs | Small Game Rifle Ammo | 0x0fbfda6f
+Ammo Packs | SMG Ammo | 0x6c7d23b8
+Ammo Packs | Sniper Rifle Ammo | 0x4c98087b
+Ammo Packs | Sniper Rifle Non-Lethal Ammo | 0x8328416b
+Ammo Packs | Speargun Ammo | 0x785b097b
+Ammo Packs | Tactical Rifle Ammo | 0x7bcb8955
+Documents & Collectibles | 11:59 - Issue 137 | 0xf3cd501d
+Documents & Collectibles | Abandoned Research Outpost Clipboard | 0x7c2728f1
+Documents & Collectibles | Aichi membership | 0xea1ab70f
+Documents & Collectibles | Ajax Gym membership | 0xb91afaf4
+Documents & Collectibles | Body Copy - Issue 79 | 0x21a159bd
+Documents & Collectibles | Cellerica Recruitment | 0x76449cb9
+Documents & Collectibles | Children of Wizard Wang | 0xadae640a
+Documents & Collectibles | DriveShaft - Issue 193 | 0xb47dd6d2
+Documents & Collectibles | Dynamix Fitness membership | 0x71dd7121
+Documents & Collectibles | Electric Fang Flash Book | 0x653b53a4
+Documents & Collectibles | Endowed - Issue 27 | 0x0e4a22cd
+Documents & Collectibles | Exotic Car Clipboard | 0x44a8b066
+Documents & Collectibles | Foiled - Issue 329 | 0xa63da5f9
+Documents & Collectibles | Gellhorn International Raceway | 0x8b6cc709
+Documents & Collectibles | Grand Majestic Gym membership | 0x2bf30efc
+Documents & Collectibles | Griffin Range Waiver | 0x7db06b59
+Documents & Collectibles | High Rollerz - Issue 37 | 0x4c7fe17c
+Documents & Collectibles | King Gator Adventure Golf | 0xaf4b8ec6
+Documents & Collectibles | Manly Gaze - Issue 36 | 0x7d70ae29
+Documents & Collectibles | Off The Hook - Issue 54 | 0xfbd6efc8
+Documents & Collectibles | Plane Crash Notepad | 0x188e09f9
+Documents & Collectibles | Pêche - Issue 69 | 0xdf5e8555
+Documents & Collectibles | Rodgers Ranch Waiver | 0xf73e3b89
+Documents & Collectibles | The Earth is Hollow! | 0x489899dc
+Documents & Collectibles | Trigger Happy - Issue 99 | 0x344e2600
+Documents & Collectibles | Two Pricks In The Bush | 0x7578f39c
+Documents & Collectibles | Venus Fitness membership | 0x1fdc5aef
+Documents & Collectibles | Vice Seven Gym membership | 0xc63bbf54
+Documents & Collectibles | Zenith membership (#1) | 0x2ad7ec38
+Documents & Collectibles | Zenith membership (#2) | 0xc1ac4488
+Documents & Collectibles | ¡BOMBAZO! - Issue 2342 | 0xbdbe8182

@@ -159,7 +159,7 @@ int main() {
         check(probe_table(&mock_lookup, valid, r) == Probe::Ready && r.table.shared == 2, "shared handlers are reported, not refused");
         registered.clear();
         check(probe_table(&mock_lookup, valid, r) == Probe::Unresolved && r.table.usable == 0 && r.reference_usable == 0, "empty table is unresolved, not ready");
-        {   // Readiness does not depend on the reference set: one native outside it is enough.
+        {
             size_t outside = 0;
             for (;; ++outside) {
                 bool in_reference = false;

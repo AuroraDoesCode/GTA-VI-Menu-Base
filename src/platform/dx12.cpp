@@ -1,4 +1,5 @@
 #include "platform/dx12.hpp"
+#include "aurora_fontawesome_embedded.hpp"
 #include <imgui_impl_win32.h>
 #include <imgui_impl_dx12.h>
 #include <wincodec.h>
@@ -84,9 +85,17 @@ void Dx12::init_composition(HWND window, UINT width, UINT height) {
     desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
     Ptr<IDXGISwapChain1> swap;
-    check(factory->CreateSwapChainForComposition(queue_.Get(), &desc, nullptr, &swap),
-          "composition swapchain");
+    desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    HRESULT hr = factory->CreateSwapChainForComposition(queue_.Get(), &desc, nullptr, &swap);
+    if (FAILED(hr)) {
+        swap.Reset(); desc.Flags = 0;
+        hr = factory->CreateSwapChainForComposition(queue_.Get(), &desc, nullptr, &swap);
+    }
+    check(hr, "composition swapchain");
+    swap_flags_ = desc.Flags;
     check(swap.As(&swap_), "composition swapchain3");
+    if (swap_flags_ && SUCCEEDED(swap_->SetMaximumFrameLatency(1)))
+        frame_latency_event_ = swap_->GetFrameLatencyWaitableObject();
     check(DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&composition_device_)), "DirectComposition device");
     check(composition_device_->CreateTargetForHwnd(window, TRUE, &composition_target_),
           "DirectComposition target");
@@ -95,6 +104,9 @@ void Dx12::init_composition(HWND window, UINT width, UINT height) {
     check(composition_target_->SetRoot(composition_visual_.Get()), "DirectComposition root");
     check(composition_device_->Commit(), "DirectComposition commit");
     init_resources(window);
+}
+bool Dx12::wait_composition_frame() noexcept {
+    return frame_latency_event_ && WaitForSingleObject(frame_latency_event_, 50) == WAIT_OBJECT_0;
 }
 #endif
 void Dx12::attach(HWND window, ID3D12CommandQueue* queue, DXGI_FORMAT format) {
@@ -161,6 +173,18 @@ void Dx12::init_resources(HWND window) {
     }
     if (io.Fonts->Fonts.empty())
         io.Fonts->AddFontDefault();
+
+    static const ImWchar icon_ranges[] = {0xe000, 0xf8ff, 0};
+    ImFontConfig icons_config{};
+    icons_config.MergeMode = true;
+    icons_config.FontDataOwnedByAtlas = false;
+    icons_config.OversampleH = 1;
+    icons_config.OversampleV = 1;
+    icons_config.GlyphMinAdvanceX = 17.f;
+    io.Fonts->AddFontFromMemoryTTF(
+        const_cast<unsigned char*>(icons::embedded_solid_font),
+        static_cast<int>(sizeof(icons::embedded_solid_font)), 17.f,
+        &icons_config, icon_ranges);
     if (!ImGui_ImplWin32_Init(window))
         throw std::runtime_error("ImGui Win32 init failed");
     imgui_win32_ = true;
@@ -215,7 +239,7 @@ void Dx12::resize(UINT w, UINT h) {
     wait();
     for (auto& b : back_)
         b.Reset();
-    check(swap_->ResizeBuffers(BufferCount, w, h, target_format_, 0), "resize buffers");
+    check(swap_->ResizeBuffers(BufferCount, w, h, target_format_, swap_flags_), "resize buffers");
     width_ = w;
     height_ = h;
     targets();
@@ -251,7 +275,7 @@ void Dx12::frame_overlay(HWND window, UINT width, UINT height, bool f7, bool sho
     io.MouseDrawCursor = show_cursor;
     ImGui::NewFrame();
 }
-void Dx12::render() {
+HRESULT Dx12::render() {
     ImGui::Render();
 
 
@@ -273,7 +297,9 @@ void Dx12::render() {
     b = transition(back_[index].Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     list_->ResourceBarrier(1, &b);
     execute();
-    check(swap_->Present(1, 0), "present");
+    const HRESULT present_result = swap_->Present(1, 0);
+    check(present_result, "present");
+    return present_result;
 }
 void Dx12::render_overlay(IDXGISwapChain3* swap) {
     ImGui::Render();
@@ -425,6 +451,8 @@ Dx12::~Dx12() {
         ImGui_ImplWin32_Shutdown();
     if (imgui_context_)
         ImGui::DestroyContext(context_);
+    if (frame_latency_event_)
+        CloseHandle(frame_latency_event_);
     if (event_)
         CloseHandle(event_);
 }

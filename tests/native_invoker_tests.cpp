@@ -69,10 +69,10 @@ int main(){
     const auto summary=NativeTable::classify([](uint64_t v){return installed.contains(v);});
     check(summary.total==native_total&&summary.usable+summary.rejected==native_total&&NativeTable::usable_count()==summary.usable,"classification totals");
     check(NativeTable::usable(idx(NativeIndex::PLAYER_ID))&&!NativeTable::usable(idx(NativeIndex::WAIT))&&!NativeTable::usable(native_total),"per-entry usability");
-    {   // Dispatch is governed by crossmap lookup plus per-handler usability, not by a fixed list.
+    {
         bool outside=true;for(const auto& m:native_mappings)if(native_index(m.original)==idx(NativeIndex::IS_STRING_NULL))outside=false;
         check(outside&&NativeTable::usable(idx(NativeIndex::IS_STRING_NULL)),"an installed native outside the reference set is usable");
-        // Installed above: PLAYER_ID, SET_ENTITY_HEALTH, GET_ENTITY_COORDS, IS_PLAYER_PLAYING and PLAYER_PED_ID are reference natives.
+
         check(reference_usable()==5,"reference_usable counts only reference natives with a usable handler");
     }
     check(natives::PLAYER::PLAYER_ID()==0&&calls==0&&NativeInvoker::last_error()==Error::disabled,"refused outside a call window");

@@ -60,6 +60,13 @@ inline constexpr std::array<std::uint64_t, 10> make_give_item_args(
             give_reason_default, landing, 0, task_token};
 }
 
+
+
+
+inline constexpr std::uint64_t counted_quantity_cell(unsigned quantity) noexcept {
+    return 1ull | (std::uint64_t(quantity)<<32);
+}
+
 struct Prologue {
     std::uintptr_t rva;
     std::array<std::uint8_t, 16> bytes;

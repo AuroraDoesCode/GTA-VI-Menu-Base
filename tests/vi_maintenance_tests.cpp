@@ -1,4 +1,4 @@
-#include "ui/vi_maintenance.hpp"
+#include "games/gta_vi/ui/maintenance.hpp"
 #include <array>
 #include <cassert>
 #include <iostream>

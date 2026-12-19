@@ -26,7 +26,7 @@ struct PlayerReadout {
     Vec3 coords{};
     int health{};
     float heading{};
-    std::uint32_t model{};
+    std::uint64_t model{};
     bool in_vehicle{};
 };
 inline bool valid_ped(Guid p) noexcept {
@@ -50,7 +50,7 @@ inline bool read_player(Invoker& inv, Guid ped, PlayerReadout& out) noexcept {
     const auto angle = inv.invoke<float>(anchors[6].hash, ped);
     if (!angle || !std::isfinite(angle.value) || std::abs(angle.value) > 36000)
         return false;
-    const auto model = inv.invoke<std::uint32_t>(anchors[7].hash, ped);
+    const auto model = inv.invoke<std::uint64_t>(anchors[7].hash, ped);
     if (!model)
         return false;
     const auto vehicle = inv.invoke<bool>(anchors[8].hash, ped, false, false, false);

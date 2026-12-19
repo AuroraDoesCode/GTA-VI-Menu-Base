@@ -1,4 +1,4 @@
-#include "ui/vi_vehicle_controls.hpp"
+#include "games/gta_vi/ui/vehicle_controls.hpp"
 #include <cassert>
 #include <limits>
 #include <iostream>

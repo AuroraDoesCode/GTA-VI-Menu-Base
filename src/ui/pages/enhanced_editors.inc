@@ -30,7 +30,18 @@ void edit_rgb(const char* label, enhanced::features::vehicle::RGB& c) {
 void Dashboard::draw_enhanced_wardrobe(const GameSnapshot& s) {
     using namespace enhanced::features::player;
     auto& editor=enhanced_outfits_;auto& d=editor.draft;
-    section("Wardrobe", "Local outfit editor. No live capture or application on this backend.");
+    section("Wardrobe", "Capture and apply complete clothing/prop outfits for the same model. Re-read after external changes.");
+    ImGui::BeginDisabled(!game_||!s.writes_enabled||!s.outfit_available||s.in_vehicle||s.player_stream_busy);
+    if(ImGui::Button("Capture current outfit"))enhanced_outfit_status_=game_->request_player_action({ActionKind::CaptureOutfit})?"Capture queued; wait for readback then copy capture":"Capture rejected";
+    ImGui::BeginDisabled(!s.captured_outfit.model||s.captured_outfit.model!=s.model);
+    ImGui::SameLine();if(ImGui::Button("Copy last capture to draft")){editor.mark();d=s.captured_outfit;enhanced_outfit_status_="Captured outfit copied to draft";}
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(d.model!=s.model||!OutfitCodec::valid(d));
+    if(ImGui::Button("Apply draft to current character")){PlayerAction a{ActionKind::ApplyOutfit};a.outfit=d;enhanced_outfit_status_=game_->request_player_action(a)?"Outfit queued; check action readback":"Outfit rejected";}
+    ImGui::EndDisabled();ImGui::EndDisabled();
+    if(s.captured_outfit.model)ImGui::Text("Last captured model: %08X",s.captured_outfit.model);
+    ImGui::TextWrapped("%s",s.action_status);
+    note("Application preflights changed slots. Game rejection during application can leave earlier changes applied; capture the original first.");
     ImGui::InputScalar("Model hash (hex)",ImGuiDataType_U32,&d.model,nullptr,nullptr,"%08X",ImGuiInputTextFlags_CharsHexadecimal);
     ImGui::BeginDisabled(!s.player_valid || !s.model);
     if(ImGui::Button("Use current model ID")) {editor.mark();d.model=s.model;}
@@ -57,8 +68,19 @@ void Dashboard::draw_enhanced_wardrobe(const GameSnapshot& s) {
             }ImGui::PopID();
         }
     }
-    note("Numeric draft limits are serialization limits, not model-specific variation counts.");
+    note("Numeric draft limits are serialization limits; the backend validates actual variation counts when applying.");
+    const auto path=assets_.parent_path()/(game_&&game_->identity().target==GameTarget::GtaVLegacy?"legacy-outfits.cfg":"enhanced-outfits.cfg");
+    if(!v_outfits_read_attempted_){v_outfits_read_attempted_=true;v_outfits_loaded_=v_player::load_outfits(path,editor.presets);}
+    if(!v_outfits_loaded_)note("Outfit library load failed. Existing disk file is protected from overwrite.");
     preset_controls(editor,enhanced_outfit_name_,enhanced_outfit_status_);
+    ImGui::BeginDisabled(!v_outfits_loaded_);
+    if(ImGui::Button("Save outfit library to disk"))enhanced_outfit_status_=v_player::save_outfits(path,editor.presets)?"Outfit library saved to disk":"Outfit library save failed";
+    ImGui::EndDisabled();
+    if(ImGui::Button("Reload outfit library from disk")){v_outfits_loaded_=v_player::load_outfits(path,editor.presets);enhanced_outfit_status_=v_outfits_loaded_?"Disk library loaded":"Load failed; previous in-memory library retained";}
+    ImGui::InputText("New preset name",v_outfit_new_name_,sizeof(v_outfit_new_name_));
+    if(ImGui::Button("Rename local preset")){if(editor.presets.rename("Local",enhanced_outfit_name_,"Local",v_outfit_new_name_)){std::snprintf(enhanced_outfit_name_,sizeof(enhanced_outfit_name_),"%s",v_outfit_new_name_);enhanced_outfit_status_="Preset renamed; save library to persist";}else enhanced_outfit_status_="Rename refused";}
+    ImGui::SameLine();if(ImGui::Button("Delete selected local preset"))enhanced_outfit_status_=editor.presets.erase("Local",enhanced_outfit_name_)?"Preset deleted; save library to persist":"Preset not found";
+    if(*enhanced_outfit_status_)note(enhanced_outfit_status_);
 }
 void Dashboard::draw_enhanced_customization(const GameSnapshot& s) {
     auto& editor=enhanced_vehicle_presets_;auto& d=editor.draft;
@@ -89,7 +111,8 @@ void Dashboard::draw_enhanced_customization(const GameSnapshot& s) {
 }
 void Dashboard::draw_enhanced_activities() {
     using namespace enhanced::features::player;
-    section("Activities", "GTA V reference identifiers imported from EnhancedDev. Live playback is unavailable.");
+    section("Activities", "Catalogue clips and walking styles stream asynchronously on both GTA V editions. Some identifiers may be unavailable for the current game/model.");
+    const auto live=game_?game_->snapshot():GameSnapshot{};
     const char* kinds[]{"Clips","Scenarios","Walking styles"};
     if(ImGui::Combo("Activity type",&enhanced_activity_kind_,kinds,3))enhanced_activity_selected_=-1;
     if(ImGui::InputTextWithHint("##activity_search","Search names, IDs, clips",enhanced_activity_search_,sizeof(enhanced_activity_search_)))enhanced_activity_selected_=-1;
@@ -100,7 +123,35 @@ void Dashboard::draw_enhanced_activities() {
     if(enhanced_activity_selected_>=0&&static_cast<std::size_t>(enhanced_activity_selected_)<activities.size()) {
         const auto& a=activities[enhanced_activity_selected_];ImGui::TextWrapped("%s",a.name.data());ImGui::TextWrapped("Identifier: %s",a.identifier.data());
         if(!a.clip.empty()){ImGui::TextWrapped("Clip: %s",a.clip.data());ImGui::Text("Duration: %d ms | Flags: %d",a.duration_ms,a.flags);}
+        if(a.kind==ActivityKind::Scenario){ImGui::BeginDisabled(!game_||!live.writes_enabled||!live.scenario_playback_available||live.in_vehicle);
+            if(ImGui::Button("Play scenario"))player_request_status_=game_->request_animation_action({AnimationActionKind::PlayScenario,v_player::scenario_hash(a.identifier)})?"Scenario queued":"Scenario rejected";ImGui::EndDisabled();}
+        if(a.kind==ActivityKind::Clip||a.kind==ActivityKind::Walk){
+            const bool clip=a.kind==ActivityKind::Clip;
+            if(clip){
+                ImGui::Checkbox("Override catalogue playback",&clip_playback_.custom);
+                if(clip_playback_.custom){
+                    bool indefinite=clip_playback_.duration_ms==-1;
+                    if(ImGui::Checkbox("Indefinite duration",&indefinite))clip_playback_.duration_ms=indefinite?-1:5000;
+                    if(!indefinite)ImGui::SliderInt("Duration (ms)",&clip_playback_.duration_ms,100,600000);
+                    ImGui::SliderFloat("Playback rate",&clip_playback_.rate,.1f,1.f,"%.2f");
+                    ImGui::Checkbox("Loop",&clip_playback_.loop);
+                }
+            }
+            ImGui::BeginDisabled(!game_||!live.writes_enabled||live.in_vehicle||live.player_stream_busy||(clip?!live.clip_available:!live.walk_available));
+            if(ImGui::Button(clip?"Play animation clip":"Apply walking style")){
+                PlayerAction request{clip?ActionKind::PlayClip:ActionKind::ApplyWalkingStyle,false,float(enhanced_activity_selected_)};
+                if(clip)request.playback=clip_playback_;
+                player_request_status_=game_->request_player_action(request)?"Activity queued":"Activity rejected";
+            }ImGui::EndDisabled();}
         if(ImGui::Button("Copy identifier"))ImGui::SetClipboardText(a.identifier.data());
         if(!a.clip.empty()){ImGui::SameLine();if(ImGui::Button("Copy clip"))ImGui::SetClipboardText(a.clip.data());}
     }
+    ImGui::BeginDisabled(!game_||!live.writes_enabled||!live.animation_stop_available||live.in_vehicle);
+    if(ImGui::Button("Stop scenario"))player_request_status_=game_->request_animation_action({AnimationActionKind::Stop})?"Stop queued":"Stop rejected";ImGui::EndDisabled();
+    ImGui::BeginDisabled(!game_||!live.writes_enabled||live.in_vehicle||live.player_stream_busy||!live.clip_available);
+    if(ImGui::Button("Stop last Aurora clip"))player_request_status_=game_->request_player_action({ActionKind::StopClip})?"Clip stop queued":"No matching Aurora clip to stop";ImGui::EndDisabled();
+    ImGui::BeginDisabled(!game_||!live.writes_enabled||live.in_vehicle||live.player_stream_busy||!live.walk_available);
+    if(ImGui::Button("Reset walking style"))player_request_status_=game_->request_player_action({ActionKind::ResetWalkingStyle})?"Reset queued":"Reset rejected";ImGui::EndDisabled();
+    ImGui::BeginDisabled(!game_||!live.player_stream_busy);if(ImGui::Button("Cancel streaming request##activity"))game_->request_player_action({ActionKind::CancelPlayerStream});ImGui::EndDisabled();
+    ImGui::TextWrapped("%s",live.player_stream_status);
 }

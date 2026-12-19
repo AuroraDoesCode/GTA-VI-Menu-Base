@@ -1,5 +1,5 @@
-// Legacy gameplay backend: backend logic against a fake NativePort, the backend wired through the real
-// Legacy NativeInvoker/NativeTable against mock game handlers, and the script-hook descriptor/context logic.
+
+
 #include "games/gta_v_legacy/backend.hpp"
 #include "games/gta_v_legacy/native_map.hpp"
 #include "games/gta_v_legacy/script_hook.hpp"
@@ -25,7 +25,7 @@ void check(bool ok, const std::source_location where = std::source_location::cur
     }
 }
 
-// ---- A tiny fake game shared by both the NativePort fake and the mock native handlers ----
+
 struct Game {
     bool online = false, unknown = false, switching = false, vehicle = true, driver = true, refuse = false;
     int ped = 10, hp = 150, wanted = 3, hour = 12, minute = 34, writes = 0;
@@ -41,7 +41,7 @@ const std::uint64_t all_hashes[] = {
     hash::driver, hash::speed, hash::engine, hash::body, hash::dirt, hash::set_health, hash::set_visible,
     hash::set_invincible, hash::clear_wanted, hash::set_heading, hash::fix, hash::set_dirt, hash::set_clock};
 
-// Core: runs one native against `g`. Returns false for a refused write; fills r[0..2] (cells) and checks arg count.
+
 bool run_native(Game& g, std::uint64_t h, const std::uint64_t* a, std::size_t n, std::uint64_t* r) {
     const auto i = [&](int v) { r[0] = int_cell(v); };
     const auto f = [&](float v) { r[0] = float_cell(v); };
@@ -98,13 +98,13 @@ struct FakePort final : NativePort {
     }
 };
 
-// ---- Real invoker path: mock handlers registered in the real NativeTable ----
+
 Game* active_game = nullptr;
 template <std::size_t I> void mock_handler(ScriptCallContext* ctx) {
     auto* result = static_cast<std::uint64_t*>(ctx->result);
     std::uint64_t r[3]{};
     if (!run_native(*active_game, native_mappings[I].original, ctx->args, ctx->arg_count, r)) {
-        result[0] = 0xDEAD;  // a refused write still returns; the backend's readback must catch it
+        result[0] = 0xDEAD;
         return;
     }
     result[0] = r[0]; result[1] = r[1]; result[2] = r[2];
@@ -130,9 +130,9 @@ struct InvokerPort final : NativePort {
     }
 };
 
-// ---- Fake process memory for the script-context check ----
+
 struct FakeMemory final : script_hook::Memory {
-    std::map<std::uintptr_t, std::uint64_t> words;  // value stored little-endian at address, up to 8 bytes
+    std::map<std::uintptr_t, std::uint64_t> words;
     bool read(std::uintptr_t address, void* out, std::size_t size) const noexcept override {
         if (size > 8) return false;
         const auto it = words.find(address);
@@ -142,10 +142,10 @@ struct FakeMemory final : script_hook::Memory {
     }
 };
 
-}  // namespace
+}
 
 int main() {
-    // 1. Every native the backend calls resolves through the Legacy crossmap to the reference registration hash.
+
     check(std::size(all_hashes) == std::size(native_mappings));
     for (const auto h : all_hashes) {
         bool in_map = false;
@@ -160,13 +160,13 @@ int main() {
           parse_mode("native-vehicle") == Mode::Vehicle && parse_mode("off") == Mode::Off && parse_mode("") == Mode::Off &&
           parse_mode("native-everything") == Mode::Off);
 
-    // 2. Backend against a fake port.
+
     {
         FakePort n;
         Backend b;
         check(b.identity().backend == BackendKind::Preview);
         check(!b.request_player_action({ActionKind::Heal}));
-        b.tick(n);  // not attached: inert
+        b.tick(n);
         check(n.g.writes == 0 && !b.snapshot().player_valid && b.snapshot().ticks == 0);
 
         b.start(true, Mode::ReadOnly);
@@ -180,10 +180,11 @@ int main() {
         b.start(true, Mode::Vehicle);
         b.tick(n);
         check(b.snapshot().writes_enabled && b.snapshot().vehicle_controls);
+        check(std::string_view(b.snapshot().status) == "Player ready");
         check(b.request_player_action({ActionKind::Heal})); b.tick(n); check(n.g.hp == 200 && b.snapshot().action_completed == 1);
         check(n.g.set_health_args == 4);
         check(b.request_player_action({ActionKind::HealthPercent, false, 50}));
-        b.tick(n); check(n.g.hp == 101);  // clamped to the living range (>100)
+        b.tick(n); check(n.g.hp == 101);
         check(b.request_player_action({ActionKind::God, true})); b.tick(n); check(n.g.god);
         check(b.request_player_action({ActionKind::Visible, false})); b.tick(n); check(!n.g.visible);
         check(b.request_player_action({ActionKind::ClearWanted})); b.tick(n); check(n.g.wanted == 0);
@@ -193,7 +194,7 @@ int main() {
         check(b.request_vehicle_action({VehicleKind::Dirt, false, 7.5f})); b.tick(n); check(n.g.dirt == 7.5f);
         check(b.snapshot().action_failed == 0 && b.snapshot().vehicle_failed == 0);
 
-        // Unsupported or malformed requests never reach a native.
+
         const int writes = n.g.writes;
         check(!b.request_vehicle_action({VehicleKind::Spawn}) && !b.request_weapon_grant_all() &&
               !b.request_player_action({ActionKind::SetClock, false, 24, 0}) &&
@@ -204,38 +205,38 @@ int main() {
               !b.request_stat({StatOperation::Write}));
         check(n.g.writes == writes);
 
-        // Refused write: counted as a failure, no completion.
+
         n.g.refuse = true;
         check(b.request_player_action({ActionKind::ClearWanted})); n.g.wanted = 2; b.tick(n);
         check(b.snapshot().action_failed == 1);
         n.g.refuse = false;
 
-        // Online or unknown session state blocks sampling and discards queued work before any write.
+
         b.start(true, Mode::Vehicle); b.tick(n);
         check(b.request_player_action({ActionKind::Heal}));
         const int before = n.g.writes;
         const auto failed_before = b.snapshot().action_failed;
         n.g.online = true; b.tick(n);
         check(!b.snapshot().player_valid && n.g.writes == before && b.snapshot().action_failed == failed_before + 1);
-        check(std::string_view(b.snapshot().status) == "Online or session state unknown: gameplay blocked");
+        check(std::string_view(b.snapshot().status) == "Session check failed; gameplay blocked");
         n.g.online = false; n.g.unknown = true; b.tick(n);
         check(!b.snapshot().player_valid && n.g.writes == before);
         n.g.unknown = false;
         n.g.switching = true; b.tick(n); check(!b.snapshot().player_valid);
         n.g.switching = false; b.tick(n); check(b.snapshot().player_valid);
 
-        // Identity change between request and tick expires the request.
+
         check(b.request_player_action({ActionKind::Heal}));
         n.g.ped = 99; b.tick(n);
         check(n.g.writes == before && b.snapshot().action_failed == failed_before + 2);
         n.g.ped = 10; b.tick(n);
 
-        // A passenger gets no vehicle controls.
+
         n.g.driver = false; b.tick(n);
         check(b.snapshot().vehicle_valid && !b.snapshot().vehicle_controls && !b.request_vehicle_action({VehicleKind::Repair}));
         n.g.driver = true;
 
-        // Waiting/stop semantics: waiting drops the sample, stop is terminal and publish cannot revive it.
+
         b.tick(n);
         b.waiting("Retry pending");
         check(std::string_view(b.snapshot().status) == "Retry pending" && !b.snapshot().player_valid);
@@ -246,16 +247,16 @@ int main() {
         check(std::string_view(b.snapshot().status) == "Native fault" && !b.snapshot().player_valid);
         check(b.identity().backend == BackendKind::Preview && !b.request_player_action({ActionKind::Heal}));
 
-        // Probe diagnostics never overwrite a live sample, but do show while no sample exists.
+
         Backend live; live.start(true, Mode::ReadOnly);
         live.publish("probe says hello", 77);
         check(std::string_view(live.snapshot().status) == "probe says hello" && live.snapshot().native_count == 77);
         live.tick(n);
         live.publish("probe says goodbye", 78);
-        check(live.snapshot().player_valid && std::string_view(live.snapshot().status) == "Legacy: read-only player ready");
+        check(live.snapshot().player_valid && std::string_view(live.snapshot().status) == "Player ready (read-only)");
     }
 
-    // 3. Backend -> real NativeInvoker -> mock game handlers (the connection the provider makes).
+
     {
         Game game;
         active_game = &game;
@@ -268,7 +269,7 @@ int main() {
         Backend b;
         b.start(true, Mode::Vehicle);
 
-        // No call window open: the invoker refuses everything, so nothing is sampled and nothing is written.
+
         b.tick(port);
         check(!b.snapshot().player_valid && game.writes == 0);
 
@@ -284,26 +285,26 @@ int main() {
             b.tick(port);
             check(b.snapshot().vehicle_completed == 1 && game.eng == 1000);
 
-            // A handler that ignores a write is caught by readback.
+
             game.refuse = true;
             check(b.request_player_action({ActionKind::ClearWanted}));
             b.tick(port);
             check(b.snapshot().action_failed == 1 && b.snapshot().action_completed == 1);
             game.refuse = false;
 
-            // Another thread cannot use the window.
+
             bool other_thread_ok = true;
             std::thread t([&] { Backend other; other.start(true, Mode::Vehicle); other.tick(port); other_thread_ok = other.snapshot().player_valid; });
             t.join();
             check(!other_thread_ok);
         }
         const int writes = game.writes;
-        check(b.request_player_action({ActionKind::Heal}));  // sample is still fresh, but the window is closed
+        check(b.request_player_action({ActionKind::Heal}));
         b.tick(port);
         check(game.writes == writes && !b.snapshot().player_valid);
         check(!NativeInvoker::faulted());
 
-        // An unusable handler for a required native fails closed.
+
         NativeTable::resolve(&mock_lookup);
         NativeTable::classify([](std::uint64_t v) { return v != 0 && v != reinterpret_cast<std::uint64_t>(&mock_handler<0>); });
         {
@@ -314,7 +315,7 @@ int main() {
         active_game = nullptr;
     }
 
-    // 4. Built-in script hook layout (from YimMenu).
+
     {
         namespace sh = script_hook;
         const std::uint8_t sig[] = {0x45, 0x33, 0xF6, 0x8B, 0xE9, 0x85, 0xC9, 0xB8};
@@ -329,18 +330,18 @@ int main() {
         auto hit = sh::scan_unique(b, b + image.size(), always);
         check(hit && *hit == base + 0x60);
         check(!sh::scan_unique(b, b + image.size(), [](std::uintptr_t) { return false; }));
-        // Candidate whose function start would precede the image is skipped.
+
         std::array<std::uint8_t, 0x40> early{};
         std::memcpy(early.data() + 4, sig, 8);
         check(!sh::scan_unique(early.data(), early.data() + early.size(), always));
         std::memcpy(image.data() + 0xC0, sig, 8);
-        check(!sh::scan_unique(b, b + image.size(), always));  // ambiguous
+        check(!sh::scan_unique(b, b + image.size(), always));
         const auto second = base + 0xC0 - sh::run_script_threads_back;
         const auto only = sh::scan_unique(b, b + image.size(), [&](std::uintptr_t fn) { return fn == second; });
         check(only && *only == base + 0xC0);
         check(!sh::scan_unique(b, b + 4, always) && !sh::scan_unique(nullptr, nullptr, always));
 
-        // resolve(): rip-relative array address and run_script_threads.
+
         FakeMemory mem;
         const std::uintptr_t match = 0x140001000, array = 0x140200000;
         const std::int32_t disp = std::int32_t(array + sh::array_back - match);
@@ -350,9 +351,9 @@ int main() {
         check(r && r->run_script_threads == match - 0x1F && r->thread_array == array);
         check(!sh::resolve(mem, match, [](std::uintptr_t) { return false; }));
         mem.words.clear();
-        check(!sh::resolve(mem, match, in_image));  // unreadable displacement
+        check(!sh::resolve(mem, match, in_image));
 
-        // Thread array scan: only main_persistent with an id and a handler.
+
         const auto hash = sh::joaat("main_persistent");
         check(hash != 0 && sh::joaat("") == 0 && sh::joaat("freemode") != hash);
         const std::uintptr_t data = 0x50000, t_free = 0x60000, t_main = 0x61000, t_dead = 0x62000;
@@ -363,22 +364,22 @@ int main() {
             m.words[array + 10] = 3;
             m.words[data + 0] = t_free; m.words[data + 8] = t_dead; m.words[data + 16] = t_main;
             m.words[t_free + 0x08] = 5; m.words[t_free + 0x0C] = sh::joaat("freemode"); m.words[t_free + 0x118] = 1;
-            m.words[t_dead + 0x08] = 0; m.words[t_dead + 0x0C] = hash; m.words[t_dead + 0x118] = 1;  // no id
+            m.words[t_dead + 0x08] = 0; m.words[t_dead + 0x0C] = hash; m.words[t_dead + 0x118] = 1;
             m.words[t_main + 0x08] = 9; m.words[t_main + 0x0C] = hash; m.words[t_main + 0x118] = 0x7777;
         };
         FakeMemory threads; fill(threads);
         auto found = sh::find_story_thread(threads, array);
         check(found && *found == t_main);
         auto mutate = [&](auto&& edit) { FakeMemory m; fill(m); edit(m); return sh::find_story_thread(m, array); };
-        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x118] = 0; }));        // no script handler
-        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x08] = 0; }));         // dead thread
-        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x0C] = sh::joaat("freemode"); }));  // never freemode
-        check(!mutate([&](FakeMemory& m) { m.words[array + 10] = 600; }));          // absurd count
-        check(!mutate([&](FakeMemory& m) { m.words[array + 10] = 9; }));            // count > size
-        check(!mutate([&](FakeMemory& m) { m.words[array] = 0; }));                 // null data
-        check(!mutate([&](FakeMemory& m) { m.words.erase(array + 10); }));          // unreadable
+        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x118] = 0; }));
+        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x08] = 0; }));
+        check(!mutate([&](FakeMemory& m) { m.words[t_main + 0x0C] = sh::joaat("freemode"); }));
+        check(!mutate([&](FakeMemory& m) { m.words[array + 10] = 600; }));
+        check(!mutate([&](FakeMemory& m) { m.words[array + 10] = 9; }));
+        check(!mutate([&](FakeMemory& m) { m.words[array] = 0; }));
+        check(!mutate([&](FakeMemory& m) { m.words.erase(array + 10); }));
 
-        // Running as the script thread: swap, run, restore; refuse nesting and unreadable TLS.
+
         struct FakeTls final : sh::TlsAccess {
             FakeMemory* mem; std::uintptr_t base = 0x900000; bool fail_byte = false;
             std::uintptr_t block() const noexcept override { return base; }
@@ -391,7 +392,7 @@ int main() {
         check(sh::run_as_script(tm, tls, t_main, [&] { ran = true; seen_thread = tm.words[tls.base + sh::tls_thread_offset]; seen_active = tm.words[tls.base + sh::tls_active_offset]; }));
         check(ran && seen_thread == t_main && seen_active == 1);
         check(tm.words[tls.base + sh::tls_thread_offset] == 0 && tm.words[tls.base + sh::tls_active_offset] == 0);
-        tm.words[tls.base + sh::tls_thread_offset] = 0xABC; tm.words[tls.base + sh::tls_active_offset] = 1;  // already in a script
+        tm.words[tls.base + sh::tls_thread_offset] = 0xABC; tm.words[tls.base + sh::tls_active_offset] = 1;
         ran = false;
         check(!sh::run_as_script(tm, tls, t_main, [&] { ran = true; }) && !ran);
         tm.words[tls.base + sh::tls_thread_offset] = 0; tm.words[tls.base + sh::tls_active_offset] = 0;

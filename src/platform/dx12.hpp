@@ -24,6 +24,8 @@ class Dx12 {
     Ptr<ID3D12Fence> fence_;
     std::array<Ptr<ID3D12Resource>, BufferCount> back_;
     HANDLE event_ = nullptr;
+    HANDLE frame_latency_event_ = nullptr;
+    UINT swap_flags_ = 0;
     UINT rtv_stride_ = 0, srv_stride_ = 0, width_ = 0, height_ = 0;
     UINT64 serial_ = 0;
     std::array<bool, DescriptorCount> used_{};
@@ -56,6 +58,8 @@ class Dx12 {
     void init(HWND window, UINT width, UINT height);
 #ifdef AURORA_INDEPENDENT_DLL
     void init_composition(HWND window, UINT width, UINT height);
+    bool compositor_paced() const noexcept { return frame_latency_event_ != nullptr; }
+    bool wait_composition_frame() noexcept;
 #endif
     bool composition() const noexcept {
         return composition_;
@@ -68,7 +72,7 @@ class Dx12 {
     void frame();
     void frame_overlay(HWND window, UINT width, UINT height, bool f7, bool show_cursor, float wheel_x = 0.f,
                        float wheel_y = 0.f);
-    void render();
+    HRESULT render();
     ImTextureID image(const std::filesystem::path& root, const std::filesystem::path& relative);
 };
 }

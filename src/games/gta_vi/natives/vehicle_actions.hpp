@@ -1,7 +1,9 @@
 #pragma once
 #include "player_actions.hpp"
-#include "core/vehicle_catalog.hpp"
+#include "games/gta_vi/catalogues/vehicle_models.hpp"
+#include "games/gta_vi/features/vehicle/neon.hpp"
 #include <charconv>
+#include <optional>
 #include <string_view>
 #include <vector>
 namespace aurora::native {
@@ -99,7 +101,7 @@ enum VehicleOptionalActionIndex : std::size_t {
     VClearPedTasks,
     VCruiseSpeed,
     VDriverAbility,
-    VDriverAggressiveness
+    VDriverAggressiveness, VDriveToCoord, VDriveRoadNode, VWaypointActive, VWaypointCoords, VSuppressNeons, VFitVehiclePart, VVehiclePaintRgb, VReadFuel
 };
 inline constexpr std::array vehicle_optional_action_anchors{
     Anchor{"GET_ENTITY_ROTATION", 0x3CD34B701F635079ULL, 0x03C0A7B0},
@@ -109,7 +111,29 @@ inline constexpr std::array vehicle_optional_action_anchors{
     Anchor{"CLEAR_PED_TASKS", 0xE9500D321E10C3EDULL, 0x044BD630},
     Anchor{"SET_DRIVE_TASK_CRUISE_SPEED", 0x82CE26F7A3647B42ULL, 0x044C2D50},
     Anchor{"SET_DRIVER_ABILITY", 0xFBD03A3C4E6A0057ULL, 0x04BD6770},
-    Anchor{"SET_DRIVER_AGGRESSIVENESS", 0x35EFB1C358CE09F7ULL, 0x04BD6800}};
+    Anchor{"SET_DRIVER_AGGRESSIVENESS", 0x35EFB1C358CE09F7ULL, 0x04BD6800},
+
+
+    Anchor{"TASK_VEHICLE_DRIVE_TO_COORD",0x9A6288581D5D55D0ULL,0},
+    Anchor{"GET_CLOSEST_VEHICLE_NODE_WITH_HEADING",0x34DBCCABDC3002B3ULL,0},
+    Anchor{"IS_WAYPOINT_ACTIVE",0x3954A11BDFD4E440ULL,0},
+    Anchor{"_GET_WAYPOINT_COORDS",0x3C0878C4D64CF2F8ULL,0},
+    Anchor{"SUPPRESS_NEONS_ON_VEHICLE",0x2D3301DFFC5A2B99ULL,0},
+    Anchor{"_APPLY_VEHICLE_MOD_BY_HASH", 0xF8D9720AB9633C40ULL, 0},
+    Anchor{"_GET_PURCHASABLE_PAINT_RGB", 0xCC9674C536710C5CULL, 0},
+    Anchor{"_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL",0x9D3825FF88C2ACF0ULL,0}};
+inline bool fit_vehicle_part(Invoker& inv,Guid vehicle,std::uint32_t item) noexcept {
+
+    return item&&bool(inv.invoke<void>(vehicle_optional_action_anchors[VFitVehiclePart].hash,vehicle,item,false));
+}
+inline std::optional<std::uint32_t> purchasable_paint_rgb(Invoker& inv,std::uint32_t item) noexcept {
+    if(!item)return std::nullopt;
+    alignas(16) std::int32_t r=-1,g=-1,b=-1;
+    const auto ok=inv.invoke<bool>(vehicle_optional_action_anchors[VVehiclePaintRgb].hash,item,ptr(&r),ptr(&g),ptr(&b));
+    if(!ok||!ok.value||r<0||g<0||b<0||r>255||g>255||b>255)return std::nullopt;
+    return (std::uint32_t(r)<<16)|(std::uint32_t(g)<<8)|std::uint32_t(b);
+}
+
 inline constexpr std::uint32_t vehicle_flip_ready_mask = (1u << VGetRotation) | (1u << VSetRotation);
 inline constexpr std::uint32_t vehicle_cruise_start_ready_mask = (1u << VWander) | (1u << VClearPedTasks) |
     (1u << VCruiseSpeed) | (1u << VDriverAbility) | (1u << VDriverAggressiveness);
@@ -147,6 +171,10 @@ inline bool valid_vehicle_action(VehicleAction a) noexcept {
     case VehicleKind::MaxPerformance:
     case VehicleKind::RestoreEngine:
     case VehicleKind::MarkOwned:
+    case VehicleKind::MarkOwnedRemoveTracker:
+    case VehicleKind::TuningSlots:
+    case VehicleKind::TuningUpgrade:
+    case VehicleKind::TuningRestoreAll:
     case VehicleKind::DoorLock:
     case VehicleKind::AutoProtection:
     case VehicleKind::UnlockNoKey:
@@ -156,10 +184,18 @@ inline bool valid_vehicle_action(VehicleAction a) noexcept {
     case VehicleKind::NoKeyOnSpawn:
     case VehicleKind::NoTrackerOnSpawn:
         return true;
+    case VehicleKind::TuningParts:
+    case VehicleKind::TuningRestore:
+        return a.model>0 && a.model<=0xffffffffULL;
+    case VehicleKind::TuningPaint:
+        return vehicle_tuning::slot_of(a.model)&&vehicle_tuning::item_of(a.model)<=0xffffff;
+    case VehicleKind::TuningFit:
+        return vehicle_tuning::slot_of(a.model)&&vehicle_tuning::item_of(a.model);
     case VehicleKind::Grip:
         return a.value >= 1.f && a.value <= 5.f;
     case VehicleKind::Jump:
         return a.value >= 1.f && a.value <= 10.f;
+    case VehicleKind::InspectPresets:
     case VehicleKind::PresetNext:
     case VehicleKind::PresetPrevious:
     case VehicleKind::FlipUpright:
@@ -170,6 +206,8 @@ inline bool valid_vehicle_action(VehicleAction a) noexcept {
         return true;
     case VehicleKind::Cruise:
         return a.value >= 8.3f && a.value <= 55.6f;
+    case VehicleKind::NeonApply:
+        return vi_neon::valid(a.model);
     case VehicleKind::NeonChannels:
         return (a.model & ~std::uint64_t{0x0f}) == 0;
     case VehicleKind::NeonColour:
@@ -186,8 +224,12 @@ inline bool valid_vehicle_action(VehicleAction a) noexcept {
         return a.value >= 1 && a.value <= 5;
     case VehicleKind::TopSpeed:
         return a.value >= 0 && a.value <= 100;
+    case VehicleKind::PresetSelect:
+        return a.model>0&&a.model<=0xffffffffULL;
     case VehicleKind::Spawn:
-        return a.model != 0;
+        return a.model != 0&&a.placement==SpawnPlacement::Nearby&&a.spawn_count==1;
+    case VehicleKind::SpawnPed:
+        return a.model != 0 && a.placement==SpawnPlacement::Nearby && a.spawn_count==1 && !a.on;
     }
     return false;
 }
@@ -221,6 +263,9 @@ inline bool road_vehicle_model(std::uint64_t key) noexcept {
 }
 inline bool bodyless_vehicle_preset(std::uint32_t preset) noexcept {
     return preset == 0x526BC3A0u || preset == 0x6459677Bu || preset == 0x691E2C3Bu;
+}
+inline bool select_vehicle_preset(const std::vector<std::uint32_t>& presets,std::uint32_t wanted) noexcept {
+    return wanted!=0&&!bodyless_vehicle_preset(wanted)&&std::find(presets.begin(),presets.end(),wanted)!=presets.end();
 }
 inline bool cycle_vehicle_preset(const std::vector<std::uint32_t>& presets, std::uint32_t current,
                                  bool next, std::uint32_t& selected) noexcept {
@@ -301,13 +346,27 @@ inline bool apply_vehicle_jump(Invoker& inv, Guid ped, Guid vehicle, std::uint64
     return bool(inv.invoke<void>(vehicle_physics_anchors[VApplyForce].hash, vehicle, 1,
                                  Vec3{0.f, 0.f, vehicle_jump_impulse(height), 0.f}, false, false, true, false));
 }
-// A dedicated HUD read: occupancy and speed only, with no vehicle mutation.
+
+
+
+inline std::optional<float> read_fuel_fraction(Invoker& inv, Guid vehicle) noexcept {
+    if(!valid_ped(vehicle))return {};
+    alignas(16) float capacity[4]={-1.f,-1.f,-1.f,-1.f};
+    alignas(16) float level[4]={-1.f,-1.f,-1.f,-1.f};
+    const auto ok=inv.invoke<void>(vehicle_optional_action_anchors[VReadFuel].hash,vehicle,ptr(capacity),ptr(level));
+    if(!ok||!std::isfinite(capacity[0])||!std::isfinite(level[0])||capacity[0]<=0.f||level[0]<0.f)return {};
+    const float ratio=level[0]/capacity[0];
+    if(!std::isfinite(ratio)||ratio>1.01f)return {};
+    return std::min(1.f,ratio);
+}
+
 inline GameSnapshot read_speedometer(Invoker& inv, Guid ped) noexcept {
     GameSnapshot s{};
     if (!valid_ped(ped)) return s;
     const auto in = inv.invoke<bool>(anchors[8].hash, ped, false, false, false);
     if (!in) return s;
     s.player_valid = true;
+    s.ped_low=ped.low;s.ped_high=ped.high;
     s.in_vehicle = in.value;
     if (!in.value) return s;
     const auto v = inv.invoke<Guid>(vh(VCurrent), ped, false);
@@ -512,4 +571,13 @@ inline bool spawn_position(Vec3 origin, Vec3 forward, Vec3& out) noexcept {
     out = {origin.x + 8.f * forward.x / length, origin.y + 8.f * forward.y / length, origin.z + 0.5f, 0};
     return valid_coords(out);
 }
+inline feedback::Verification verify_vehicle_apply(Invoker& inv,Guid v,VehicleAction a) noexcept {
+    using V=feedback::Verification;
+    if(a.kind!=VehicleKind::Repair&&a.kind!=VehicleKind::RestoreEngine)return V::Unavailable;
+    auto engine=inv.invoke<float>(vh(VEngineHealth),v);if(!engine||!std::isfinite(engine.value))return V::Unavailable;
+    if(a.kind==VehicleKind::RestoreEngine)return engine.value>=999.f?V::Match:V::Mismatch;
+    auto body=inv.invoke<float>(vh(VBodyHealth),v);if(!body||!std::isfinite(body.value))return V::Unavailable;
+    return engine.value>=999.f&&body.value>=999.f?V::Match:V::Mismatch;
+}
+
 }

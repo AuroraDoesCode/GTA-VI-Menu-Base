@@ -20,7 +20,8 @@ void Dashboard::draw_saved_locations() {
     if(ImGui::Button("New bookmark")) {location_edit_=-1;location_name_[0]=0;location_draft_={};location_favourite_=false;location_verified_=false;}
     if(game_) {
         const auto s=game_->snapshot();
-        const std::array<float,3> pos{s.x,s.y,s.z};
+        const bool mover=game_->identity().target==GameTarget::GtaVI&&s.teleport_position_valid;
+        const std::array<float,3> pos{mover?s.teleport_x:s.x,mover?s.teleport_y:s.y,mover?s.teleport_z:s.z};
         ImGui::BeginDisabled(!s.player_valid||s.sample_age_ms>500||!valid_bookmark(pos));
         if(ImGui::Button("Use current position")) {location_draft_=pos;location_verified_=true;}
         ImGui::EndDisabled();
@@ -41,7 +42,7 @@ void Dashboard::draw_saved_locations() {
         } else location_status_="Duplicate name, invalid bookmark or collection full.";
     }
     if(ImGui::Button("Open teleport with these coordinates",{-1,0})) {
-        std::copy(location_draft_.begin(),location_draft_.end(),teleport_); page_=1;player_group_=0;player_tab_=2;
+        std::copy(location_draft_.begin(),location_draft_.end(),teleport_); page_=1;player_group_=0;player_tab_=2;teleport_view_=ui::TeleportCoordinates;
     }
     ImGui::EndDisabled();
     if(location_edit_>=0 && std::size_t(location_edit_)<prefs_.locations.size()) {

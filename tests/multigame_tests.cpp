@@ -19,6 +19,16 @@ int main() {
     check(!matches_host(T::GtaVEnhanced, L"GTA5_Enhanced.exe", L"Americas | Darner"));
     check(!matches_host(T::Unknown, L"GTA5.exe", L"Grand Theft Auto V"));
     check(!matches_host(T::GtaVI, L"", L"Americas |"));
+    check(detect_host(L"RDR2.exe", L"Red Dead Redemption 2") == T::Rdr2);
+    check(detect_host(L"rdr2.EXE", L"RED DEAD REDEMPTION 2") == T::Rdr2);
+    check(detect_host(L"RDR2.exe", L"Americas | Fake") == T::Unknown);
+    check(detect_host(L"RDR2.exe", L"Grand Theft Auto V") == T::Unknown);
+    check(detect_host(L"PlayRDR2.exe", L"Red Dead Redemption 2") == T::Unknown);
+    check(detect_host(L"not-game.exe", L"Red Dead Redemption 2") == T::Unknown);
+    check(detect_host(L"RDR2.exe", L"") == T::Unknown);
+    check(std::string_view(game_title(T::Rdr2)) == "rdr2");
+    check(std::string_view(game_display_name(T::Rdr2)) == "Red Dead Redemption 2");
+    check(!is_gta_v(T::Rdr2));
     check(profile(T::GtaVLegacy).composition_only && profile(T::GtaVEnhanced).composition_only);
     check(!profile(T::GtaVI).composition_only);
     check(std::wstring_view(profile(T::GtaVI).directory) == L"AuroraVI");
@@ -36,5 +46,5 @@ int main() {
         check(!backend.stats_snapshot().available);
     }
     check(supports(nullptr, "menu") && !supports(nullptr, "player.read"));
-    std::cout << "Three target profiles, isolated data paths and fail-closed previews passed\n";
+    std::cout << "Four game identities, isolated GTA profiles and fail-closed previews passed\n";
 }

@@ -5,7 +5,7 @@
 namespace aurora::enhanced::features::player {
 enum class ActivityKind { Clip, Scenario, Walk };
 struct Activity { ActivityKind kind; std::string_view name, identifier, clip, category; float blend_in, blend_out; int duration_ms, flags; };
-// Imported from EnhancedDev/player/catalog.lua. Reference identifiers, not runtime verification.
+
 inline constexpr std::array<Activity, 245> activities = {{
     {ActivityKind::Clip, "Injured On The Ground", "anim@scripted@ulp_missions@injured_agent@", "idle_male", "Movements", 4.0f, -4.0f, -1, 43},
     {ActivityKind::Clip, "Injured On The Ground 2", "combat@damage@writheidle_a", "writhe_idle_a", "Movements", 4.0f, -4.0f, -1, 43},

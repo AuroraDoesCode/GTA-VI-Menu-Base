@@ -54,7 +54,7 @@ int main() {
     assert(!put_location(full,{"Overflow",{0,0,0},false}));
     std::vector<std::string> history;
     for(const auto& d:ui::destinations) remember_page(history,d.label);
-    assert(history.size()==recent_limit && history.front()=="Locations / Saved");
+    assert(history.size()==recent_limit && history.front()==ui::destinations.back().label);
     std::stringstream malformed_locations("location \"bad\" 999999 0 0 1\nlocation \"ok\" 1 2 3 1\nlocation \"OK\" 1 2 3 0\nshortcut 99 \"World\"\npin_page \"Missing\"\ncollapsed_group 99\n");
     auto cleaned=read_preferences(malformed_locations);
     assert(cleaned.locations.size()==1 && cleaned.pinned_pages.empty() && cleaned.shortcuts[0].empty());

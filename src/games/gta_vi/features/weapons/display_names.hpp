@@ -5,8 +5,8 @@
 #include <string_view>
 
 namespace aurora::vi::weapons {
-// Display text only, adapted from ScriptHook VI's CC BY 4.0 weapon names TSV.
-// Exact reference identifiers; not independently verified runtime labels.
+
+
 struct DisplayName { std::uint32_t hash; std::string_view name; };
 inline constexpr std::array<DisplayName, 217> display_names{{
     {0x0094BE96u, "The Silver 1922"},

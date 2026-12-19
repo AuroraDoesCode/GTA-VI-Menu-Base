@@ -1,7 +1,7 @@
 #pragma once
 namespace aurora::native_views {
 inline constexpr auto bootstrap = R"lua(
--- Read-only snapshot facade. Not a native invoker.
+
 local supports, player_get, vehicle_get, world_clock = game.supports, player.get, vehicle.get, world.clock
 local M = {ENTITY = {}, VEHICLE = {}, CLOCK = {}}
 local local_player, current_vehicle = {}, {}
@@ -65,7 +65,7 @@ local function clock_field(field)
 end
 function M.CLOCK.GET_CLOCK_HOURS() return clock_field("hour") end
 function M.CLOCK.GET_CLOCK_MINUTES() return clock_field("minute") end
--- Explicit registry of implemented snapshot views, independent of dictionary presence.
+
 local views = {}
 for _, ns in ipairs({"ENTITY", "VEHICLE", "CLOCK"}) do
     for name, fn in pairs(M[ns]) do views[ns .. "::" .. name] = fn end
@@ -78,7 +78,7 @@ function g_natives.binding(name)
     return { listed = entry ~= nil, kind = views[key] and "snapshot" or "none",
              reference = entry, reason = reason }
 end
--- The native-style names expose only the snapshot views above.
+
 g_native_views = M
 ENTITY, VEHICLE, CLOCK = M.ENTITY, M.VEHICLE, M.CLOCK
 )lua";

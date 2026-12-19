@@ -2,6 +2,7 @@
 #include "core/game_api.hpp"
 #include "core/notifications.hpp"
 #include "scripting/script_draw.hpp"
+#include "plugins/plugin_port.hpp"
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -49,7 +50,7 @@ class Scripts {
         std::string status;
         std::size_t tasks = 0, memory_bytes = 0;
     };
-    explicit Scripts(std::filesystem::path directory, GamePort* game = nullptr);
+    explicit Scripts(std::filesystem::path directory, GamePort* game = nullptr, PluginPort* plugins = nullptr);
     ~Scripts();
     Scripts(const Scripts&) = delete;
     Scripts& operator=(const Scripts&) = delete;
@@ -76,6 +77,7 @@ class Scripts {
     struct Instance;
     std::filesystem::path directory_;
     GamePort* game_ = nullptr;
+    PluginPort* plugins_ = nullptr;
     std::vector<std::unique_ptr<Instance>> active_;
     std::vector<std::string> logs_;
     Notifications notifications_;

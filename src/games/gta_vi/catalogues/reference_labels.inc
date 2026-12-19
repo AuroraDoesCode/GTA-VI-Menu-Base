@@ -1,5 +1,5 @@
-// Display-only labels adapted from Kerosene; see THIRD_PARTY.md.
-// No game identifiers, coordinates, invocations or addresses are included.
+
+
 inline constexpr ReferenceLabel locations[] = {
     {"Ambrosia Hill", "Counties & Wilderness", "Kelly County | Nature & Landmarks"},
     {"Bridge Ridge", "Counties & Wilderness", "Kelly County | Transport"},
@@ -3736,6 +3736,7 @@ inline constexpr ReferenceLabel characters[] = {
     {"sws_swevo_m_00", "Mission & Other", ""},
     {"sws_tecbro_m_00", "Mission & Other", ""},
     {"sws_vagtsg_m_00", "Mission & Other", ""},
+#include "character_dump_additions.inc"
 };
 inline constexpr ReferenceLabel animations[] = {
     {"Apply Sun Lotion (Female, Male)", "Stand", ""},

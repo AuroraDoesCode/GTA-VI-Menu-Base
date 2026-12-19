@@ -7,17 +7,29 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
         std::snprintf(hp, sizeof(hp), "%d / %d", s.health, s.max_health);
         std::snprintf(wanted, sizeof(wanted), "%d", s.wanted);
     }
-    metric_pair("HEALTH", hp, "WANTED LEVEL", wanted, accent);
+    const bool vi_teleport=game_ && game_->identity().target==GameTarget::GtaVI && player_group_==0 && player_tab_==2;
+    if(!vi_teleport)metric_pair("HEALTH", hp, "WANTED LEVEL", wanted, accent);
     {
-        const bool enhanced = game_ && is_gta_v(game_->identity().target);  // local editors are shared by both GTA V editions
-        const char* groups[] = {"General", "Weapons", "Wardrobe", "Activities"};
-        if (!enhanced && player_group_ >= 2) player_group_=0;
-        tab_row("player_group", groups, enhanced ? 4 : 2, player_group_);
-        if (player_group_==2) {draw_enhanced_wardrobe(s);return;}
+        const bool enhanced = game_ && is_gta_v(game_->identity().target);
+        const bool vi = game_ && game_->identity().target == GameTarget::GtaVI;
+        const char* groups[] = {"General", "Weapons", "Appearance", "Activities"};
+        if ((!enhanced && !vi && player_group_ >= 2) || (vi && player_group_ >= 3)) player_group_=0;
+        tab_row("player_group", groups, enhanced ? 4 : vi ? 3 : 2, player_group_);
+        if (player_group_==2) {
+            if (vi) {
+                const char* appearance_tabs[]={"Wardrobe", "Saved profiles"};
+                player_tab_=std::clamp(player_tab_,0,1);
+                tab_row("vi_appearance_tabs",appearance_tabs,2,player_tab_);
+                if(player_tab_==0) draw_vi_live_wardrobe(); else draw_vi_appearance_profiles();
+            } else draw_enhanced_wardrobe(s);
+            return;
+        }
         if (player_group_==3) {draw_enhanced_activities();return;}
         if (player_group_ == 0) {
-            const char* tabs[] = {"Status", "Protection", "Teleport", "Abilities"};
-            tab_row("player_tab", tabs, 4, player_tab_);
+            const char* tabs[] = {"Status", "Protection", "Teleport", "Abilities", "Banking"};
+            player_tab_=std::clamp(player_tab_,0,vi?4:3);
+            tab_row("player_tab", tabs, vi?5:4, player_tab_);
+            if(vi&&player_tab_==4){draw_vi_banking();return;}
         }
         if (player_group_ == 0 && player_tab_ == 0) {
             panels(
@@ -36,10 +48,18 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
                     section("Quick access");
                     if (ImGui::Button("Basic controls", {-1, 0}))
                         player_tab_ = 1;
-                    if (ImGui::Button("Teleport & bookmarks", {-1, 0}))
-                        player_tab_ = 2;
+                    if (ImGui::Button("Teleport & bookmarks", {-1, 0})) {
+                        player_tab_ = 2; teleport_view_=ui::TeleportCoordinates;
+                    }
                     if (ImGui::Button("Weapons", {-1, 0}))
                         player_group_ = 1;
+                    if (game_->identity().target == GameTarget::GtaVI && ImGui::Button("Character models", {-1, 0})) {
+                        page_=14; sandbox_tab_=ui::SandboxPeds;
+                    }
+                    if (game_->identity().target == GameTarget::GtaVI && ImGui::Button("Appearance profiles", {-1, 0})) {
+                        player_group_=2; player_tab_=1;
+                    }
+                    if (vi && ImGui::Button("Banking & wallet", {-1, 0})) player_tab_=4;
                     if (ImGui::Button("Native diagnostics", {-1, 0}))
                         page_ = 7;
                 });
@@ -54,18 +74,20 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
                 "basic_panels",
                 [&] {
                     section("Protection & visibility");
-                    toggle_row("god", "God mode", "Requested invincibility", s.god_requested, ready,
-                               [&](bool v) { submit({ActionKind::God, v}); });
-                    toggle_row("visible", "Player visible", "Show or hide the player", s.visible,
-                               ready && s.extras_valid, [&](bool v) { submit({ActionKind::Visible, v}); });
+                    toggle_row("god", "God mode", "Selected until disabled; waits for validated gameplay", god_toggle_.selected, true,
+                               [&](bool v) { god_toggle_.select(v); });
+                    toggle_row("visible", "Player visible", "Selected visibility", visible_toggle_.selected,
+                               true, [&](bool v) { visible_toggle_.select(v); });
+                    if (god_toggle_.pending() || visible_toggle_.pending()) note("Toggle selection retained; awaiting gameplay/readback.");
                     toggle_row("never", "Never wanted", "Prevent escalation using the wanted cap",
                                s.never_wanted, ready && s.wanted_cap_available,
                                [&](bool v) { submit({ActionKind::NeverWanted, v}); });
                 },
                 [&] {
                     section("Quick actions");
-                    toggle_row("auto_heal", "Auto heal", "Current character; once per second if injured", s.auto_heal, ready,
-                               [&](bool v) { submit({ActionKind::AutoHeal, v}); });
+                    toggle_row("auto_heal", "Auto heal", "Once per second if injured; selected until disabled", heal_toggle_.selected, true,
+                               [&](bool v) { heal_toggle_.select(v); });
+                    if (heal_toggle_.pending()) note("Auto heal selection retained; awaiting gameplay/readback.");
                     ImGui::BeginDisabled(!ready);
                     if (ImGui::Button("Restore health", {-1, 0}))
                         submit({ActionKind::Heal});
@@ -157,9 +179,10 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
                 [&] {
                     section("Ammo");
                     toggle_row("infinite_ammo", "Unlimited ammo / no reload",
-                               "No reload on current character", s.infinite_ammo_requested,
-                               available(ActionKind::InfiniteAmmo),
-                               [&](bool v) { submit({ActionKind::InfiniteAmmo, v}); });
+                               "No reload on current character; selected until disabled", ammo_toggle_.selected,
+                               available(ActionKind::InfiniteAmmo) || ammo_toggle_.explicit_choice,
+                               [&](bool v) { ammo_toggle_.select(v); });
+                    if (ammo_toggle_.pending()) note("Ammo selection retained; awaiting gameplay/readback.");
                     const bool vi_accuracy_available = game_->identity().target == GameTarget::GtaVI &&
                         available(ActionKind::PerfectAccuracy);
                     toggle_row("perfect_accuracy", "Perfect accuracy",
@@ -211,7 +234,7 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
                                     [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                                 if (candidate.find(weapon_filter) == std::string::npos) continue;
                             }
-                            // Keep the existing item identity; reference text is display-only.
+
                             ImGui::PushID(static_cast<int>(i));
                             if (ImGui::Selectable(label.c_str(), selected_weapon_hash_ == hash))
                                 selected_weapon_hash_ = hash;
@@ -229,54 +252,75 @@ void Dashboard::draw_player(const GameSnapshot& s, ImU32 accent) {
                     }
                 });
         } else if (player_group_ == 0 && player_tab_ == 2) {
+            if(vi) {
+                const char* teleport_tabs[]={"Coordinates", "Locations", "Bookmarks"};
+                tab_row("vi_teleport_tabs",teleport_tabs,3,teleport_view_);
+                if(teleport_view_==ui::TeleportLocations){draw_reference_catalogue(8);return;}
+                if(teleport_view_==ui::TeleportBookmarks){draw_saved_locations();return;}
+            }
             panels(
                 "teleport_panels",
                 [&] {
                     section("Move to coordinates",
-                            "Offline only. Stand on foot in a safe area before teleporting.");
+                            vi?"Story mode. On foot or in the driver seat; ground/waypoint mode supports road vehicles.":"Offline only. Stand on foot in a safe area before teleporting.");
                     if (s.player_valid)
-                        ImGui::Text("Current: %.2f, %.2f, %.2f", s.x, s.y, s.z);
+                        ImGui::Text("Current: %.2f, %.2f, %.2f", vi&&s.teleport_position_valid?s.teleport_x:s.x, vi&&s.teleport_position_valid?s.teleport_y:s.y, vi&&s.teleport_position_valid?s.teleport_z:s.z);
                     ImGui::BeginDisabled(!s.player_valid || !s.writes_enabled);
                     ImGui::SetNextItemWidth(-1);
                     ImGui::InputFloat3("##coordinates", teleport_, "%.2f");
                     if (ImGui::Button("Use current position", {-1, 0})) {
-                        teleport_[0] = s.x;
-                        teleport_[1] = s.y;
-                        teleport_[2] = s.z;
+                        teleport_[0] = vi&&s.teleport_position_valid?s.teleport_x:s.x;
+                        teleport_[1] = vi&&s.teleport_position_valid?s.teleport_y:s.y;
+                        teleport_[2] = vi&&s.teleport_position_valid?s.teleport_z:s.z;
                     }
-                    ImGui::BeginDisabled(s.in_vehicle);
-                    if (ImGui::Button("Teleport to coordinates", {-1, 0}))
+                    ImGui::BeginDisabled((!vi && s.in_vehicle) || (vi && (s.teleport_busy || !s.teleport_position_valid)));
+                    ImGui::BeginDisabled(vi && !s.teleport_exact_available);
+                    if (ImGui::Button(vi?"Teleport to exact XYZ":"Teleport to coordinates", {-1, 0}))
                         player_request_status_ =
                             game_->request_player_action(
                                 {ActionKind::Teleport, false, teleport_[0], teleport_[1], teleport_[2]})
                                 ? "Request queued"
                                 : "Request rejected";
+                    ImGui::EndDisabled();
+                    if(vi){
+                        ImGui::BeginDisabled(!s.teleport_ground_available);
+                        if(ImGui::Button("Teleport to ground",{-1,0}))
+                            player_request_status_=game_->request_player_action({ActionKind::TeleportGround,false,teleport_[0],teleport_[1],teleport_[2]})?"Ground teleport queued":"Request rejected";
+                        ImGui::EndDisabled();
+                    }
+                    ImGui::BeginDisabled(vi && !s.teleport_waypoint_available);
                     if (ImGui::Button("Teleport to waypoint", {-1, 0}))
                         player_request_status_ = game_->request_player_action({ActionKind::TeleportWaypoint})
                             ? "Waypoint teleport queued" : "Waypoint teleport rejected";
+                    ImGui::EndDisabled();
                     ImGui::BeginDisabled(!s.undo_teleport);
                     if (ImGui::Button("Undo last teleport", {-1,0}))
                         player_request_status_ = game_->request_player_action({ActionKind::UndoTeleport}) ? "Return request queued" : "Request rejected";
                     ImGui::EndDisabled();
                     ImGui::EndDisabled();
                     ImGui::EndDisabled();
-                    if (s.in_vehicle)
-                        note("Exit the vehicle to teleport.");
+                    if(s.in_vehicle){
+                        if(!vi)note("Exit the vehicle to teleport.");
+                        else if(!s.teleport_vehicle_available)note("Vehicle teleport unavailable: use the driver seat.");
+                        else if(!s.teleport_vehicle_ground_available)note("Exact XYZ only for this vehicle type.");
+                        else note("Your current vehicle moves with you. Stop Auto Drive before teleporting.");
+                    }
+                    if(vi && s.teleport_busy)note("Loading destination / checking landing. Wait before switching character or unloading.");
+                    if(vi && !s.teleport_exact_available)note("Exact teleport unavailable: build/native contracts did not match.");
                 },
                 [&] {
                     section("Saved location");
-                    if(game_->identity().target==GameTarget::GtaVI && ImGui::Button("Manage named bookmarks",{-1,0})) {page_=8;location_tab_=1;}
                     ImGui::BeginDisabled(!s.player_valid);
                     if (ImGui::Button("Save current location", {-1, 0})) {
-                        bookmark_[0] = s.x;
-                        bookmark_[1] = s.y;
-                        bookmark_[2] = s.z;
+                        bookmark_[0] = vi&&s.teleport_position_valid?s.teleport_x:s.x;
+                        bookmark_[1] = vi&&s.teleport_position_valid?s.teleport_y:s.y;
+                        bookmark_[2] = vi&&s.teleport_position_valid?s.teleport_z:s.z;
                         bookmark_valid_ = true;
                         store_preferences();
                     }
                     ImGui::EndDisabled();
                     ImGui::BeginDisabled(!bookmark_valid_ || !s.player_valid || !s.writes_enabled ||
-                                         s.in_vehicle);
+                                         (!vi && s.in_vehicle) || (vi && (!s.teleport_exact_available || s.teleport_busy || !s.teleport_position_valid)));
                     if (ImGui::Button("Return to saved location", {-1, 0}))
                         player_request_status_ =
                             game_->request_player_action(

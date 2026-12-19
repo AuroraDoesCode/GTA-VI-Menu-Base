@@ -1,5 +1,5 @@
-// Shared metadata: these are independent edition-specific reference snapshots.
-// No cross-edition fallback or runtime verification is implied.
+
+
 constexpr NativeEntry gta_v_legacy_entries[] = {
     {"APP", "APP_CLEAR_BLOCK", "0x5FE1DF3342DB7DBA", "void", "", nullptr},
     {"APP", "APP_CLOSE_APP", "0xE41C65E07A5F05FC", "void", "", nullptr},

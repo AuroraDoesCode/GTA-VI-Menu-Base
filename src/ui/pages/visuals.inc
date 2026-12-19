@@ -1,10 +1,14 @@
 void Dashboard::draw_journey() {
     section("Journey statistics","Estimated from available speed samples, not the game's odometer.");
     if (ImGui::Combo("Speed units", &prefs_.speed_unit, ui::speed_units, 3)) store_preferences();
-    ImGui::Text("Distance: %.2f km",journey_.distance_m/1000.0);
-    ImGui::Text("Sampled time: %.0f seconds",journey_.seconds);
-    ImGui::Text("Peak speed: %.1f %s",ui::display_speed(journey_.peak_mps,prefs_.speed_unit),ui::speed_units[prefs_.speed_unit]);
-    ImGui::Text("Average speed: %.1f %s",ui::display_speed(journey_.average_mps(),prefs_.speed_unit),ui::speed_units[prefs_.speed_unit]);
+    char distance[40]{}, duration[40]{}, peak[40]{}, average[40]{};
+    std::snprintf(distance,sizeof(distance),"%.2f km",journey_.distance_m/1000.0);
+    std::snprintf(duration,sizeof(duration),"%.0f s",journey_.seconds);
+    std::snprintf(peak,sizeof(peak),"%.1f %s",ui::display_speed(journey_.peak_mps,prefs_.speed_unit),ui::speed_units[prefs_.speed_unit]);
+    std::snprintf(average,sizeof(average),"%.1f %s",ui::display_speed(journey_.average_mps(),prefs_.speed_unit),ui::speed_units[prefs_.speed_unit]);
+    const auto accent = ImGui::GetColorU32(ImGuiCol_CheckMark);
+    metric_pair("Distance",distance,"Sampled time",duration,accent);
+    metric_pair("Peak speed",peak,"Average speed",average,accent);
     ImGui::TextDisabled("%s",journey_.tracking ? "Recording valid samples" : "Paused: no recent vehicle sample");
     if (ImGui::Button("Reset journey",{-1,0})) journey_.reset();
     note("A different vehicle starts a new journey. Missing samples and long frame gaps are skipped.");
@@ -12,11 +16,11 @@ void Dashboard::draw_journey() {
 void Dashboard::draw_visuals() {
     section("Overlay HUD", "Widgets appear while the menu is closed. Independent composition renderer only.");
     if (!graphics_.composition()) note("Switch to the composition renderer to see these widgets.");
-    if (ImGui::Checkbox("Clean recording mode",&prefs_.hud_clean)) store_preferences();
-    note("Hides all Aurora HUD elements, notifications and the F7 hint while closed. F7 still opens the menu.");
+    toggle_row("recording", "Clean recording mode", "Hide HUD and notifications when the menu is closed.", prefs_.hud_clean, true, [&](bool value){prefs_.hud_clean=value;store_preferences();});
+    note("F7 still opens the menu.");
     if (ImGui::Checkbox("Menu opening hint",&prefs_.closed_menu_hint)) store_preferences();
-    if (ImGui::Checkbox("Speedometer",&prefs_.speedometer)) store_preferences();
-    if (ImGui::Combo("Speed units", &prefs_.speed_unit, ui::speed_units, 3)) store_preferences();
+    const bool rdr2 = game_ && game_->identity().target == GameTarget::Rdr2;
+    if (!rdr2 && ImGui::Checkbox("Speedometer",&prefs_.speedometer)) store_preferences();
     if (ImGui::Checkbox("Player information",&prefs_.hud_player)) store_preferences();
     if (ImGui::Checkbox("FPS / overlay performance monitor",&prefs_.hud_performance)) store_preferences();
     if (frame_history_.count) {
@@ -33,4 +37,5 @@ void Dashboard::draw_visuals() {
     ImGui::SliderFloat("Opacity",&prefs_.crosshair_opacity,.1f,1.f,"%.2f");
     if (ImGui::IsItemDeactivatedAfterEdit()) store_preferences();
     if (ImGui::ColorEdit3("Crosshair colour",prefs_.crosshair_color.data())) store_preferences();
+    if (!rdr2) draw_journey();
 }

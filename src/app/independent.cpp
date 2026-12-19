@@ -5,6 +5,7 @@
 #include "core/queue_selection.hpp"
 #include "platform/backbuffer_evidence.hpp"
 #include "ui/composition_layout.hpp"
+#include "ui/composition_diagnostics.hpp"
 #include "ui/notification_layout.hpp"
 #include "ui/wheel_input.hpp"
 #include "core/startup_config.hpp"
@@ -1238,9 +1239,17 @@ void run_composition(HWND target) {
         log(current_profile().target == aurora::GameTarget::GtaVLegacy
                 ? "Legacy effective game mode: off (explicit opt-in required)"
                 : "Enhanced effective game mode: off (explicit opt-in required)");
-    aurora::initialise_game_bridge(enhanced_default ? "off" : requested.value.data(), log);
+    const bool rdr2_ui_only = current_profile().target == aurora::GameTarget::Rdr2;
+    const bool rdr2_native_opt_in = rdr2_ui_only && aurora::startup_config::rdr2_native_opt_in(requested);
+    if (rdr2_native_opt_in)
+        log("RDR2: starting requested native player provider (off if any check fails)");
+    else if (rdr2_ui_only)
+        log("RDR2: independent composition UI only; gameplay adapter unavailable");
+    aurora::initialise_game_bridge(rdr2_ui_only ? (rdr2_native_opt_in ? "composition-ui-native" : "composition-ui") :
+                                  enhanced_default ? "off" : requested.value.data(), log);
     aurora::Scripts scripts(p / L"scripts", &aurora::game_bridge());
     aurora::Dashboard ui(gfx, &scripts, p / L"assets", true, &aurora::game_bridge());
+    ui.enable_session_stop();
     menu_region(win.hwnd, width, height);
     CompositionWheel wheel(target, win.hwnd);
     wheel.update(bounds, width, height);
@@ -1253,6 +1262,50 @@ void run_composition(HWND target) {
     aurora::DrawRect clipped_script_hud{};
     std::array<aurora::DrawRect,3> clipped_visual_regions{};
     composition_interactive = false;
+    aurora::ui::CompositionDiagnostics diag{};
+    using Clock = std::chrono::steady_clock;
+    auto next_report = Clock::now() + std::chrono::seconds(5);
+    Clock::time_point previous_present{};
+    auto ms = [](Clock::duration value) { return std::chrono::duration<double, std::milli>(value).count(); };
+    auto report = [&](Clock::time_point now) {
+        if (now < next_report) return;
+        char line[768]{};
+        std::snprintf(line, sizeof(line),
+            "OverlayDiag: frames=%llu slow=%llu inactive=%llu focus_miss=%llu target_hidden=%llu "
+            "minimised=%llu invalid_bounds=%llu shows=%llu hide_inactive=%llu hide_empty=%llu "
+            "regions=%llu moves=%llu resizes=%llu present_nonzero=%llu last_status=0x%08lX ready_waits=%llu ready_timeouts=%llu "
+            "max_draw_ms=%.2f max_render_ms=%.2f max_frame_ms=%.2f max_present_gap_ms=%.2f",
+            static_cast<unsigned long long>(diag.frames), static_cast<unsigned long long>(diag.slow_frames),
+            static_cast<unsigned long long>(diag.inactive_polls), static_cast<unsigned long long>(diag.focus_misses),
+            static_cast<unsigned long long>(diag.hidden_targets), static_cast<unsigned long long>(diag.minimised_targets),
+            static_cast<unsigned long long>(diag.invalid_bounds), static_cast<unsigned long long>(diag.shows),
+            static_cast<unsigned long long>(diag.hides_inactive), static_cast<unsigned long long>(diag.hides_empty),
+            static_cast<unsigned long long>(diag.region_updates), static_cast<unsigned long long>(diag.bounds_updates),
+            static_cast<unsigned long long>(diag.resize_count), static_cast<unsigned long long>(diag.nonstandard_presents),
+            static_cast<unsigned long>(diag.last_nonstandard_present),
+            static_cast<unsigned long long>(diag.frame_ready_waits), static_cast<unsigned long long>(diag.frame_ready_timeouts),
+            diag.max_draw_ms, diag.max_render_ms,
+            diag.max_frame_ms, diag.max_present_gap_ms);
+        log(line);
+
+
+        if (current_profile().target == aurora::GameTarget::GtaVI) {
+            const auto lights = aurora::game_bridge().custom_underglow_status();
+            const auto& c = lights.cadence;
+            if (lights.active || c.submitted || c.paused || c.wrong_thread) {
+                const auto stamp = GetTickCount64();
+                const auto age = c.have_frame && stamp >= c.last_submit_ms ? stamp-c.last_submit_ms : 0;
+                std::snprintf(line,sizeof(line),"UnderglowDiag: active=%d submitted=%llu skipped=%llu duplicate=%llu paused=%llu wrong_thread=%llu max_gap_ms=%llu last_submit_age_ms=%llu lights=%u/%u",
+                    int(lights.active),static_cast<unsigned long long>(c.submitted),static_cast<unsigned long long>(c.skipped),
+                    static_cast<unsigned long long>(c.duplicates),static_cast<unsigned long long>(c.paused),static_cast<unsigned long long>(c.wrong_thread),
+                    static_cast<unsigned long long>(c.max_gap_ms),static_cast<unsigned long long>(age),lights.lights,lights.requested_lights);
+                log(line);
+            }
+        }
+        diag = {};
+        next_report = now + std::chrono::seconds(5);
+    };
+    log(gfx.compositor_paced()?"OverlayDiag: compositor frame-ready pacing enabled":"OverlayDiag: software frame pacing fallback");
     while (!stopping && IsWindow(target)) {
         const auto frame_start = std::chrono::steady_clock::now();
         MSG msg{};
@@ -1267,21 +1320,31 @@ void run_composition(HWND target) {
         if (stopping)
             break;
         RECT next{};
-        const bool active = IsWindowVisible(target) && !IsIconic(target) &&
-                            composition_foreground(target, win.hwnd) && client_bounds(target, next);
+        const bool target_visible = IsWindowVisible(target) != FALSE;
+        const bool target_iconic = IsIconic(target) != FALSE;
+        const bool foreground = composition_foreground(target, win.hwnd);
+        const bool valid_bounds = client_bounds(target, next);
+        const bool active = target_visible && !target_iconic && foreground && valid_bounds;
         if (!active) {
+            diag.inactive(target_visible, target_iconic, foreground, valid_bounds);
             wheel.disable();
             if (shown) {
+                ++diag.hides_inactive;
                 hide_composition(win.hwnd, target);
                 shown = false;
             }
+            previous_present = {};
             wait_release = true;
+            report(Clock::now());
             Sleep(25);
             continue;
         }
         const int nw = next.right - next.left, nh = next.bottom - next.top;
         if (!EqualRect(&bounds, &next)) {
+            ++diag.bounds_updates;
             if (nw != width || nh != height) {
+                ++diag.resize_count;
+                ++diag.region_updates;
                 gfx.resize(static_cast<UINT>(nw), static_cast<UINT>(nh));
                 menu_region(win.hwnd, nw, nh, clipped_notices, clipped_menu, clipped_speedometer, clipped_script_hud, clipped_menu_hint, clipped_visual_regions);
                 width = nw;
@@ -1292,13 +1355,31 @@ void run_composition(HWND target) {
             bounds = next;
             wheel.update(bounds, width, height);
         }
+
+
+        bool frame_ready = false;
+        if (shown && gfx.compositor_paced()) {
+            ++diag.frame_ready_waits;
+            frame_ready = gfx.wait_composition_frame();
+            if (!frame_ready) ++diag.frame_ready_timeouts;
+        }
         const bool down = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
         if (!down)
             wait_release = false;
         const auto delta = wheel.pending.take();
+        const auto draw_start = Clock::now();
         gfx.frame_overlay(target, static_cast<UINT>(width), static_cast<UINT>(height), down && !wait_release,
                           false, delta.x, delta.y);
         ui.draw();
+        const auto draw_done = Clock::now();
+        if (ui.session_stop_requested()) {
+
+
+            ImGui::Render();
+            log("Settings: session stop requested; DLL remains pinned");
+            stopping.store(true);
+            break;
+        }
         const bool interactive = ui.visible();
         if (interactive != composition_interactive) {
             composition_interactive = interactive;
@@ -1317,6 +1398,7 @@ void run_composition(HWND target) {
             clipped_menu_hint = ui.menu_hint_drawn();
             clipped_script_hud = ui.script_hud_bounds();
             clipped_visual_regions = ui.visual_regions();
+            ++diag.region_updates;
             menu_region(win.hwnd, width, height, clipped_notices, clipped_menu, clipped_speedometer, clipped_script_hud, clipped_menu_hint, clipped_visual_regions);
         }
         if (interactive) wheel.enable(); else wheel.disable();
@@ -1327,8 +1409,15 @@ void run_composition(HWND target) {
                                   SWP_NOACTIVATE | SWP_SHOWWINDOW))
                     throw std::runtime_error("Composition window show failed");
                 shown = true;
+                ++diag.shows;
             }
-            gfx.render();
+            const auto render_start = Clock::now();
+            const auto result = gfx.render();
+            const auto presented = Clock::now();
+            const double gap = previous_present == Clock::time_point{} ? 0.0 : ms(presented - previous_present);
+            diag.presented(ms(draw_done - draw_start), ms(presented - render_start),
+                           ms(presented - frame_start), gap, static_cast<std::uint32_t>(result));
+            previous_present = presented;
             if (!first) {
                 first = true;
                 phase.store(5);
@@ -1338,13 +1427,16 @@ void run_composition(HWND target) {
             ImGui::Render();
             wheel.disable();
             if (shown) {
+                ++diag.hides_empty;
                 hide_composition(win.hwnd, target);
                 shown = false;
             }
+            previous_present = {};
         }
-        // Present may already have consumed the frame budget. Do not sleep twice.
+        report(Clock::now());
+
         const auto elapsed = std::chrono::steady_clock::now() - frame_start;
-        const auto delay = aurora::ui::remaining_frame_sleep(elapsed);
+        const auto delay = shown && frame_ready ? std::chrono::milliseconds(0) : aurora::ui::remaining_frame_sleep(elapsed);
         if (delay.count() > 0) Sleep(static_cast<DWORD>(delay.count()));
     }
     wheel.disable();
@@ -1352,9 +1444,9 @@ void run_composition(HWND target) {
     if (shown)
         hide_composition(win.hwnd, target);
     aurora::stop_game_bridge();
+    scripts.unload_all();
     gfx.wait();
-    phase.store(7);
-    log("Independent composition host stopped");
+    log("Independent composition host stopping; DLL remains pinned");
 }
 DWORD WINAPI startup(void*) noexcept {
     try {
@@ -1419,6 +1511,9 @@ DWORD WINAPI startup(void*) noexcept {
         }
         if (selected == Mode::Composition) {
             run_composition(w);
+
+            phase.store(7);
+            log("Independent composition host stopped");
             return 0;
         }
         if (stopping) {

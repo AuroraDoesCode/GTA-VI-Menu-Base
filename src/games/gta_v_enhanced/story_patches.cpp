@@ -3,8 +3,8 @@
 namespace aurora::enhanced::story_patches {
 
 const std::vector<Definition>& definitions() {
-    // Empty by design. Add verified entries here, e.g.:
-    //   {"name", joaat_hash, "AA BB ? CC", 0, {0x2E, 0x00, 0x00}, "build id", "what it does"},
+
+
     static const std::vector<Definition> table{};
     return table;
 }

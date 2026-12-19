@@ -2,9 +2,9 @@
 #include "backend.hpp"
 #include "games/gta_v_enhanced/native_invoker.hpp"
 
-// Reference set: the natives the bundled backend itself calls (original hash -> translated hash).
-// Informational only. It neither restricts which natives NativePort may dispatch nor gates provider readiness:
-// any native present in the generated crossmap can be dispatched once its handler has been classified usable.
+
+
+
 namespace aurora::enhanced {
 struct NativeMapping { uint64_t original, translated; };
 inline constexpr NativeMapping native_mappings[] = {
@@ -49,7 +49,7 @@ inline constexpr NativeMapping native_mappings[] = {
     {hash::set_clock, 0xCBE10A13619B9FAAULL},
 };
 
-// How many reference natives currently resolve to a usable handler. Diagnostic only; never gates anything.
+
 inline std::size_t reference_usable() noexcept {
     std::size_t count = 0;
     for (const auto& m : native_mappings) {

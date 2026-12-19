@@ -77,5 +77,78 @@ local function catalog(is_local)
 end
 g_globals = catalog(false)
 g_locals = catalog(true)
+
+
+local event_values, event_count = {}, 0
+local function event_key(key)
+    local edition = game.edition()
+    if edition~='legacy' and edition~='enhanced' then
+        return nil, 'unsupported-edition'
+    end
+    if type(key)~='string' or #key>96 or not key:match('^event%.[%w_%.%-]+$') then
+        return nil, 'unsupported-key'
+    end
+    return key
+end
+local function event_value(kind, value)
+    if kind=='int' then
+        return math.type(value)=='integer' and value>=-2147483648 and value<=2147483647
+    elseif kind=='float' then
+        return type(value)=='number' and value==value and math.abs(value)<=3.4028234663852886e38
+    elseif kind=='string' then
+        return type(value)=='string' and #value<=4096
+    elseif kind=='bool' then
+        return type(value)=='boolean'
+    end
+    return false
+end
+local function write_event(kind, key, value)
+    local k, err = event_key(key)
+    if not k then return false, err end
+    if not event_value(kind,value) then return false, 'invalid-value' end
+    local row=event_values[k]
+    if row and row.kind~=kind then return false, 'type-mismatch' end
+    if not row then
+        if event_count>=256 then return false, 'capacity' end
+        event_count=event_count+1
+    end
+    if kind=='float' then value=value+0.0 end
+    event_values[k]={kind=kind,value=value}
+    return true
+end
+local function read_event(kind,key)
+    local k, err=event_key(key)
+    if not k then return nil,err end
+    local row=event_values[k]
+    if not row then return nil,'not-found' end
+    if row.kind~=kind then return nil,'type-mismatch' end
+    return row.value
+end
+for _,kind in ipairs({'int','string','float','bool'}) do
+    g_globals['write_'..kind]=function(key,value) return write_event(kind,key,value) end
+    g_globals['read_'..kind]=function(key) return read_event(kind,key) end
+end
+function g_globals.supports(key)
+    return event_key(key)~=nil
+end
+function g_globals.exists(key)
+    local k=event_key(key)
+    return k~=nil and event_values[k]~=nil
+end
+function g_globals.type(key)
+    local k,err=event_key(key)
+    if not k then return nil,err end
+    local row=event_values[k]
+    if not row then return nil,'not-found' end
+    return row.kind
+end
+function g_globals.reset(key)
+    local k,err=event_key(key)
+    if not k then return false,err end
+    if not event_values[k] then return false,'not-found' end
+    event_values[k]=nil
+    event_count=event_count-1
+    return true
+end
 )lua";
 }

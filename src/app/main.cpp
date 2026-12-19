@@ -1,4 +1,8 @@
 #include "ui/dashboard.hpp"
+#include "app/preview_plugins.hpp"
+#ifdef AURORA_RDR2_PREVIEW
+#include "games/rdr2/backend.hpp"
+#endif
 #include <imgui_impl_win32.h>
 #include <filesystem>
 #include <exception>
@@ -53,13 +57,19 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         WNDCLASSW wc{};
         wc.lpfnWndProc = window_proc;
         wc.hInstance = instance;
+#ifdef AURORA_RDR2_PREVIEW
+        wc.lpszClassName = L"AuroraRDR2.Preview";
+        const wchar_t* caption = L"Aurora | Red Dead Redemption 2 Preview";
+#else
         wc.lpszClassName = L"AuroraVI.Foundation";
+        const wchar_t* caption = L"AuroraVI | Foundation 0.1.0";
+#endif
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         if (!RegisterClassW(&wc))
             throw std::runtime_error("register window failed");
         RECT r{0, 0, 1600, 900};
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-        window = CreateWindowExW(0, wc.lpszClassName, L"AuroraVI | Foundation 0.1.0", WS_OVERLAPPEDWINDOW,
+        window = CreateWindowExW(0, wc.lpszClassName, caption, WS_OVERLAPPEDWINDOW,
                                  CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr,
                                  nullptr, instance, nullptr);
         if (!window)
@@ -70,8 +80,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             GetClientRect(window, &client);
             graphics.init(window, client.right, client.bottom);
             auto root = exe_dir();
-            aurora::Scripts scripts(root / L"scripts");
+            aurora::PreviewPlugins plugins;
+            plugins.approve_from_command_line(window);
+#ifdef AURORA_RDR2_PREVIEW
+            aurora::rdr2::Backend backend;
+            backend.start();
+            aurora::Scripts scripts(root / L"scripts", &backend, &plugins);
+            aurora::Dashboard dashboard(graphics, &scripts, root / L"assets", false, &backend);
+#else
+            aurora::Scripts scripts(root / L"scripts", nullptr, &plugins);
             aurora::Dashboard dashboard(graphics, scripts, root / L"assets");
+#endif
             ShowWindow(window, show);
             UpdateWindow(window);
             bool done = false;
@@ -107,7 +126,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     }
     if (window && IsWindow(window))
         DestroyWindow(window);
+#ifdef AURORA_RDR2_PREVIEW
+    UnregisterClassW(L"AuroraRDR2.Preview", instance);
+#else
     UnregisterClassW(L"AuroraVI.Foundation", instance);
+#endif
     CoUninitialize();
     return result;
 }

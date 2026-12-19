@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 #include <utility>
-#include "core/vehicle_catalog.hpp"
+#include "games/gta_vi/catalogues/vehicle_models.hpp"
 #include "ui/quick_navigation.hpp"
 namespace aurora {
 
@@ -178,8 +178,8 @@ inline Preferences load_preferences(const std::filesystem::path& file) {
     return read_preferences(in);
 }
 inline bool save_preferences(const std::filesystem::path& file, const Preferences& p) {
-    // Write in a private sibling directory, then replace the destination.
-    // Never truncate the existing preferences file before a successful write.
+
+
     static std::atomic<unsigned long long> sequence{0};
     std::filesystem::path staging;
     std::error_code ec;
