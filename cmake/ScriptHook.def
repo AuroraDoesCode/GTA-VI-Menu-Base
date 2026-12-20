@@ -1,0 +1,18 @@
+LIBRARY ScriptHook.dll
+EXPORTS
+    ??0ScriptThread@@QAE@XZ
+    ??1ScriptThread@@UAE@XZ
+    ??_7ScriptThread@@6B@ DATA
+    ?GetScriptHookVersion@ScriptHookManager@@SAIXZ
+    ?RegisterThread@ScriptHookManager@@SAXPAVScriptThread@@@Z
+    ?RequestService@ScriptHookManager@@SAPAVIService@@PBD@Z
+    ?SetName@ScriptThread@@IAEXPAD@Z
+    ?RunTick@ScriptThread@@MAEXXZ
+    ?RunScript@ScriptThread@@MAEXXZ
+    ?OnStart@ScriptThread@@MAEXXZ
+    ?OnKill@ScriptThread@@MAEXXZ
+    ?GetNativeAddressFromHash@Game@@SAPAXI@Z
+    ??0ID3DDeviceHook@@QAE@XZ
+    ??0ID3DDeviceHook@@QAE@ABV0@@Z
+    ??4ID3DDeviceHook@@QAEAAV0@ABV0@@Z
+    ??_7ID3DDeviceHook@@6B@ DATA

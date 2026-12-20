@@ -1,23 +1,14 @@
 /build/
-/.vs/
-/CMakeUserPresets.json
-/aurora-test-scripts/
-# Build directories
-/build/
 /build-*/
-/dist/
-/out/
-
-# CMake generated files
-CMakeCache.txt
-CMakeFiles/
-cmake_install.cmake
-CMakeUserPresets.json
-
-# Visual Studio
 .vs/
 *.user
 *.suo
+*.log
 *.pdb
-*.obj
 *.ilk
+*.asi
+*.dll
+/third_party/gtaiv-scripthook-sdk/
+/third_party/imgui/
+
+/third_party/lua-5.4.9/

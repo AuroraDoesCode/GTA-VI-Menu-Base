@@ -1,0 +1,19 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": {"major": 3, "minor": 21, "patch": 0},
+    "configurePresets": [
+        {
+            "name": "win32",
+            "displayName": "Visual Studio 2022 - GTA IV x86",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "Win32",
+            "binaryDir": "${sourceDir}/build"
+        }
+    ],
+    "buildPresets": [
+        {"name":"release","configurePreset":"win32","configuration":"Release"}
+    ],
+    "testPresets": [
+        {"name":"release","configurePreset":"win32","configuration":"Release","output":{"outputOnFailure":true}}
+    ]
+}
